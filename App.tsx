@@ -1,10 +1,14 @@
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { useTranslation } from './src/i18n';
+
 export default function App() {
+  const { t } = useTranslation();
+
   return (
     <View style={styles.container}>
-      <Text>Well come to HomeApp</Text>
+      <Text>{t('app.welcome')}</Text>
       <StatusBar style="auto" />
     </View>
   );
