@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { colors, getColor } from '../theme/colors';
+import { colors } from '../theme/colors';
 import { spacing } from '../theme/spacing';
+import { BackButton } from './BackButton';
 import { Text } from './Text';
 
 /**
@@ -27,28 +28,6 @@ export type ScreenLayoutProps = {
   children?: ReactNode;
   testID?: string;
 };
-
-/**
- * Constants for the back button and chevron.
- * Can be adjusted or replaced with components - todo
- */
-const BACK_BUTTON_SIZE = 40;
-const CHEVRON_SIZE = 10;
-const CHEVRON_STROKE = 2;
-
-function BackButton({ onPress }: { onPress: () => void }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel="Go back"
-      hitSlop={spacing.xs}
-      style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-    >
-      <View style={styles.chevron} />
-    </Pressable>
-  );
-}
 
 export function ScreenLayout({
   title,
@@ -76,7 +55,7 @@ export function ScreenLayout({
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']} testID={testID}>
       <View style={styles.page}>
-        {onBack && <BackButton onPress={onBack} />}
+        {onBack && <BackButton onPress={onBack} style={styles.backButton} />}
 
         {hasHeader && (
           <View style={styles.header}>
@@ -111,22 +90,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
   },
   backButton: {
-    width: BACK_BUTTON_SIZE,
-    height: BACK_BUTTON_SIZE,
+    // Layout placement only; the button itself has no margins.
     marginTop: spacing.xs,
     marginBottom: spacing.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: BACK_BUTTON_SIZE / 2,
-  },
-  chevron: {
-    width: CHEVRON_SIZE,
-    height: CHEVRON_SIZE,
-    marginLeft: spacing.xxs,
-    borderLeftWidth: CHEVRON_STROKE,
-    borderBottomWidth: CHEVRON_STROKE,
-    borderColor: getColor('text'),
-    transform: [{ rotate: '45deg' }],
   },
   header: {
     gap: spacing.xs,
@@ -143,8 +109,5 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
     paddingTop: spacing.md,
     gap: spacing.sm,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });
