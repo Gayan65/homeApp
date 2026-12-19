@@ -7,4 +7,13 @@ export const en = {
   'start.subtitle': 'Connect your ESP32 and see live temperature and humidity from anywhere.',
   'start.action': 'Start',
   'start.hint': 'Make sure your ESP32 is powered on and Bluetooth is turned on.',
+  'scan.title': 'Find your device',
+  'scan.subtitle': 'Looking for nearby ESP32 devices over Bluetooth.',
+  'scan.status.scanning': 'Scanning... {{count}} devices found',
+  'scan.status.found': '{{count}} devices found',
+  'scan.status.foundOne': '1 device found',
+  'scan.nearby': 'Nearby devices',
+  'scan.connect': 'Connect',
+  'scan.again': 'Scan again',
+  'scan.signal': 'Signal {{rssi}} dBm',
 } as const;
