@@ -3,14 +3,13 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  Text,
   type PressableProps,
   type StyleProp,
-  type TextStyle,
   type ViewStyle,
 } from 'react-native';
 
-import { getColor } from '../theme/colors';
+import { getColor, type ColorToken } from '../theme/colors';
+import { Text } from './Text';
 
 /**
  * Button component
@@ -28,7 +27,7 @@ export type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
 
 type VariantStyle = {
   container: ViewStyle;
-  label: TextStyle;
+  labelColor: ColorToken;
   spinnerColor: string;
 };
 
@@ -38,7 +37,7 @@ const VARIANTS: Record<ButtonVariant, VariantStyle> = {
       backgroundColor: getColor('accent'),
       borderColor: getColor('accent'),
     },
-    label: { color: getColor('onAccent') },
+    labelColor: 'onAccent',
     spinnerColor: getColor('onAccent'),
   },
   secondary: {
@@ -46,12 +45,10 @@ const VARIANTS: Record<ButtonVariant, VariantStyle> = {
       backgroundColor: getColor('surface'),
       borderColor: getColor('border'),
     },
-    label: { color: getColor('text') },
+    labelColor: 'text',
     spinnerColor: getColor('text'),
   },
 };
-
-const MAX_FONT_SIZE_MULTIPLIER = 1.4;
 
 export type ButtonRef = ComponentRef<typeof Pressable>;
 
@@ -93,11 +90,7 @@ export const Button = forwardRef<ButtonRef, ButtonProps>(function Button(
       {loading ? (
         <ActivityIndicator color={variantStyle.spinnerColor} />
       ) : (
-        <Text
-          style={[styles.label, variantStyle.label]}
-          numberOfLines={1}
-          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
-        >
+        <Text variant="button" color={variantStyle.labelColor} numberOfLines={1} align="center">
           {label}
         </Text>
       )}
@@ -114,10 +107,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
-  },
-  label: {
-    fontSize: 17,
-    fontWeight: '600',
   },
   pressed: {
     opacity: 0.85,
