@@ -27,7 +27,8 @@ export type Reading = {
 /**
  * Error codes, not messages. The UI maps each code to a translated string.
  */
-export type BleErrorCode = 'bluetooth_off' | 'permission_denied' | 'scan_failed' | 'connect_failed';
+export type BleErrorCode =
+  'bluetooth_off' | 'location_off' | 'permission_denied' | 'scan_failed' | 'connect_failed';
 
 type DeviceState = {
   devices: Device[];
@@ -68,10 +69,15 @@ export const useDeviceStore = create<DeviceStore>()((set) => ({
 
   setDevices: (devices) => set({ devices: [...devices] }),
 
+  // Updates in place so cards keep their position as signal strength changes.
   upsertDevice: (device) =>
-    set((state) => ({
-      devices: [...state.devices.filter((d) => d.id !== device.id), device],
-    })),
+    set((state) => {
+      const index = state.devices.findIndex((d) => d.id === device.id);
+      if (index === -1) return { devices: [...state.devices, device] };
+      const devices = [...state.devices];
+      devices[index] = device;
+      return { devices };
+    }),
 
   selectDevice: (selectedDeviceId) => set({ selectedDeviceId }),
 

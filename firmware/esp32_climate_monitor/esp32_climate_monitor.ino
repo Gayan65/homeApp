@@ -31,22 +31,20 @@ static const unsigned long READ_INTERVAL_MS = 5000;
 DHT dht(DHT_PIN, DHT_TYPE);
 BLECharacteristic *readingsCharacteristic = nullptr;
 volatile bool deviceConnected = false;
+bool wasConnected = false;
 unsigned long lastReadAt = 0;
+unsigned long lastAdvertiseCheckAt = 0;
+
+// Re-arm advertising this often while no app is connected, in case the stack dropped it.
+static const unsigned long ADVERTISE_CHECK_MS = 30000;
 
 // ---- BLE callbacks -------------------------------------------------------
 
+// Callbacks run on the BLE task: only set flags here, and act on them in loop().
 class ServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer *server) override {
-    deviceConnected = true;
-    Serial.println("App connected");
-  }
+  void onConnect(BLEServer *server) override { deviceConnected = true; }
 
-  void onDisconnect(BLEServer *server) override {
-    deviceConnected = false;
-    Serial.println("App disconnected, advertising again");
-    // Advertising stops when a client connects, so restart it so the app can reconnect.
-    BLEDevice::startAdvertising();
-  }
+  void onDisconnect(BLEServer *server) override { deviceConnected = false; }
 };
 
 // ---- Setup ---------------------------------------------------------------
@@ -71,13 +69,15 @@ void setup() {
 
   service->start();
 
-  // The service UUID goes in the advertisement so the app's filtered scan finds us.
-  // The name goes in the scan response.
+  // The service UUID goes in the advertisement packet and the name in the scan
+  // response; the app matches on either. Keep the advertisement small: it has
+  // a 31-byte limit and the 128-bit UUID alone takes 18.
   BLEAdvertising *advertising = BLEDevice::getAdvertising();
   advertising->addServiceUUID(SERVICE_UUID);
   advertising->setScanResponse(true);
-  advertising->setMinPreferred(0x06);
-  advertising->setMinPreferred(0x12);
+  // Advertise every 20-40 ms (units of 0.625 ms) so phones find the board quickly.
+  advertising->setMinInterval(0x20);
+  advertising->setMaxInterval(0x40);
   BLEDevice::startAdvertising();
 
   Serial.println("Advertising. Waiting for the app.");
@@ -85,8 +85,32 @@ void setup() {
 
 // ---- Main loop -----------------------------------------------------------
 
+void handleConnectionChanges(unsigned long now) {
+  if (deviceConnected && !wasConnected) {
+    wasConnected = true;
+    Serial.println("App connected");
+  }
+
+  if (!deviceConnected && wasConnected) {
+    wasConnected = false;
+    // Give the stack a moment to finish the disconnect before advertising again.
+    delay(500);
+    BLEDevice::startAdvertising();
+    lastAdvertiseCheckAt = now;
+    Serial.println("App disconnected, advertising again");
+  }
+
+  // Self-heal: starting advertising while already advertising is harmless.
+  if (!deviceConnected && now - lastAdvertiseCheckAt >= ADVERTISE_CHECK_MS) {
+    lastAdvertiseCheckAt = now;
+    BLEDevice::startAdvertising();
+  }
+}
+
 void loop() {
   unsigned long now = millis();
+  handleConnectionChanges(now);
+
   if (now - lastReadAt < READ_INTERVAL_MS) {
     return;
   }
