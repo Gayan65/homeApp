@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 
 import { getColor, type ColorToken } from '../theme/colors';
+import { spacing } from '../theme/spacing';
 import { Text } from './Text';
 
 /**
@@ -106,7 +107,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: spacing.md,
   },
   pressed: {
     opacity: 0.85,
