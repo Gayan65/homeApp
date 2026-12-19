@@ -6,7 +6,7 @@ import { ScreenLayout } from '../components/ScreenLayout';
 import { StatusPill } from '../components/StatusPill';
 import { Text } from '../components/Text';
 import { useTranslation } from '../i18n';
-import type { Device } from '../store/deviceStore';
+import type { BleErrorCode, Device } from '../store/deviceStore';
 import { spacing } from '../theme/spacing';
 
 /**
@@ -19,6 +19,8 @@ export type ScanBluetoothScreenProps = {
   scanning?: boolean;
   /** Id of the device the user has picked. */
   selectedDeviceId?: string | null;
+  /** Shown as a red pill when a Bluetooth step fails. */
+  error?: BleErrorCode | null;
   onBack?: () => void;
   onSelectDevice?: (id: string) => void;
   onConnect?: () => void;
@@ -30,6 +32,7 @@ export function ScanBluetoothScreen({
   devices = [],
   scanning = false,
   selectedDeviceId = null,
+  error = null,
   onBack,
   onSelectDevice,
   onConnect,
@@ -67,7 +70,11 @@ export function ScanBluetoothScreen({
       }
     >
       <View style={styles.section}>
-        <StatusPill label={statusLabel} tone={scanning ? 'accent' : 'muted'} />
+        {error ? (
+          <StatusPill label={t(`scan.error.${error}`)} tone="danger" testID="scan-error" />
+        ) : (
+          <StatusPill label={statusLabel} tone={scanning ? 'accent' : 'muted'} />
+        )}
 
         <View style={styles.list}>
           <Text variant="caption" color="textMuted" style={styles.sectionLabel}>
