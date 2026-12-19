@@ -24,11 +24,18 @@ export type Reading = {
   receivedAt: number;
 };
 
+/**
+ * Error codes, not messages. The UI maps each code to a translated string.
+ */
+export type BleErrorCode = 'bluetooth_off' | 'permission_denied' | 'scan_failed' | 'connect_failed';
+
 type DeviceState = {
   devices: Device[];
   selectedDeviceId: string | null;
   connection: ConnectionStatus;
   latestReading: Reading | null;
+  scanning: boolean;
+  error: BleErrorCode | null;
 };
 
 type DeviceActions = {
@@ -39,6 +46,8 @@ type DeviceActions = {
   selectDevice: (id: string | null) => void;
   setConnection: (status: ConnectionStatus) => void;
   setReading: (reading: Reading) => void;
+  setScanning: (scanning: boolean) => void;
+  setError: (error: BleErrorCode | null) => void;
   /** Returns the store to its initial state. */
   reset: () => void;
 };
@@ -50,6 +59,8 @@ const initialState: DeviceState = {
   selectedDeviceId: null,
   connection: 'disconnected',
   latestReading: null,
+  scanning: false,
+  error: null,
 };
 
 export const useDeviceStore = create<DeviceStore>()((set) => ({
@@ -67,6 +78,10 @@ export const useDeviceStore = create<DeviceStore>()((set) => ({
   setConnection: (connection) => set({ connection }),
 
   setReading: (latestReading) => set({ latestReading }),
+
+  setScanning: (scanning) => set({ scanning }),
+
+  setError: (error) => set({ error }),
 
   reset: () => set({ ...initialState, devices: [] }),
 }));

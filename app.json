@@ -23,7 +23,20 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "plugins": ["expo-localization", "expo-font", "expo-router", "expo-status-bar"],
+    "plugins": [
+      "expo-localization",
+      "expo-font",
+      "expo-router",
+      "expo-status-bar",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": ["Central"],
+          "bluetoothAlwaysPermission": "Allow homeApp to connect to your ESP32 climate sensor."
+        }
+      ]
+    ],
     "scheme": "homeapp"
   }
 }

@@ -16,4 +16,8 @@ export const en = {
   'scan.connect': 'Connect',
   'scan.again': 'Scan again',
   'scan.signal': 'Signal {{rssi}} dBm',
+  'scan.error.bluetooth_off': 'Turn on Bluetooth to scan for your device.',
+  'scan.error.permission_denied': 'Allow Bluetooth permission to scan for your device.',
+  'scan.error.scan_failed': 'Scan failed. Try again.',
+  'scan.error.connect_failed': 'Could not connect. Move closer and try again.',
 } as const;
