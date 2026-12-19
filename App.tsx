@@ -1,24 +1,19 @@
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
 
-import { useTranslation } from './src/i18n';
+import { StartScreen } from './src/screens/StartScreen';
+import { fontAssets } from './src/theme/typography';
 
 export default function App() {
-  const { t } = useTranslation();
+  const [fontsLoaded] = useFonts(fontAssets);
+
+  // Hold the first render until Inter is ready, so text never flashes in the system font.
+  if (!fontsLoaded) return null;
 
   return (
-    <View style={styles.container}>
-      <Text>{t('app.welcome')}</Text>
-      <StatusBar style="auto" />
-    </View>
+    <>
+      <StatusBar style="light" />
+      <StartScreen onStart={() => {}} />
+    </>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
