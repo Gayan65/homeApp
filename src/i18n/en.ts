@@ -15,6 +15,8 @@ export const en = {
   'scan.nearby': 'Nearby devices',
   'scan.connect': 'Connect',
   'scan.again': 'Scan again',
+  'field.showPassword': 'Show password',
+  'field.hidePassword': 'Hide password',
   'scan.signal': 'Signal {{rssi}} dBm',
   'scan.error.bluetooth_off': 'Turn on Bluetooth to scan for your device.',
   'scan.error.location_off': 'Turn on Location to scan for Bluetooth devices.',
