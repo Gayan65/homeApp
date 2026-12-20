@@ -33,6 +33,7 @@ export const typography = {
   heading: { fontFamily: fontFamily.semiBold, fontSize: 16, lineHeight: 20 },
   body: { fontFamily: fontFamily.regular, fontSize: 16, lineHeight: 24 },
   button: { fontFamily: fontFamily.semiBold, fontSize: 17, lineHeight: 22 },
+  label: { fontFamily: fontFamily.medium, fontSize: 14, lineHeight: 18 },
   caption: { fontFamily: fontFamily.regular, fontSize: 13, lineHeight: 18 },
 } as const satisfies Record<string, TextStyle>;
 
