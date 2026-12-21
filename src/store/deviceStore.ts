@@ -28,7 +28,42 @@ export type Reading = {
  * Error codes, not messages. The UI maps each code to a translated string.
  */
 export type BleErrorCode =
-  'bluetooth_off' | 'location_off' | 'permission_denied' | 'scan_failed' | 'connect_failed';
+  | 'bluetooth_off'
+  | 'location_off'
+  | 'permission_denied'
+  | 'scan_failed'
+  /** Android is holding the scan back for a few seconds; it resumes by itself. */
+  | 'scan_throttled'
+  /** The board was heard, but the link did not hold. */
+  | 'connect_failed'
+  /** The board is not advertising: off, out of range, or linked to another phone. */
+  | 'device_not_found'
+  | 'firmware_outdated';
+
+/**
+ * Wi-Fi setup, as shown on the sending screen:
+ * sending (app writes credentials) -> joining (board connects to Wi-Fi) ->
+ * receiving (waiting for the first reading) -> done. Any step can fail.
+ */
+export type SetupPhase = 'idle' | 'sending' | 'joining' | 'receiving' | 'done' | 'failed';
+
+export type SetupFailure =
+  | 'write_failed'
+  | 'wrong_password'
+  | 'network_not_found'
+  | 'invalid_credentials'
+  | 'timeout'
+  | 'no_reading'
+  | 'disconnected';
+
+export type WifiSetup = {
+  phase: SetupPhase;
+  /** The phase that failed, so the screen can mark the right step. */
+  failedAt: Exclude<SetupPhase, 'idle' | 'done' | 'failed'> | null;
+  failure: SetupFailure | null;
+  /** Network being joined. The password is never stored. */
+  ssid: string | null;
+};
 
 type DeviceState = {
   devices: Device[];
@@ -37,6 +72,7 @@ type DeviceState = {
   latestReading: Reading | null;
   scanning: boolean;
   error: BleErrorCode | null;
+  setup: WifiSetup;
 };
 
 type DeviceActions = {
@@ -49,11 +85,14 @@ type DeviceActions = {
   setReading: (reading: Reading) => void;
   setScanning: (scanning: boolean) => void;
   setError: (error: BleErrorCode | null) => void;
+  setSetup: (setup: WifiSetup) => void;
   /** Returns the store to its initial state. */
   reset: () => void;
 };
 
 export type DeviceStore = DeviceState & DeviceActions;
+
+export const IDLE_SETUP: WifiSetup = { phase: 'idle', failedAt: null, failure: null, ssid: null };
 
 const initialState: DeviceState = {
   devices: [],
@@ -62,6 +101,7 @@ const initialState: DeviceState = {
   latestReading: null,
   scanning: false,
   error: null,
+  setup: IDLE_SETUP,
 };
 
 export const useDeviceStore = create<DeviceStore>()((set) => ({
@@ -88,6 +128,8 @@ export const useDeviceStore = create<DeviceStore>()((set) => ({
   setScanning: (scanning) => set({ scanning }),
 
   setError: (error) => set({ error }),
+
+  setSetup: (setup) => set({ setup }),
 
   reset: () => set({ ...initialState, devices: [] }),
 }));

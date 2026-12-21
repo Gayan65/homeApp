@@ -19,7 +19,9 @@ export type ScanBluetoothScreenProps = {
   scanning?: boolean;
   /** Id of the device the user has picked. */
   selectedDeviceId?: string | null;
-  /** Shown as a red pill when a Bluetooth step fails. */
+  /** True while connecting to the selected device. */
+  connecting?: boolean;
+  /** Shown as a pill when a Bluetooth step fails or has to wait. */
   error?: BleErrorCode | null;
   onBack?: () => void;
   onSelectDevice?: (id: string) => void;
@@ -33,6 +35,7 @@ export function ScanBluetoothScreen({
   scanning = false,
   selectedDeviceId = null,
   error = null,
+  connecting = false,
   onBack,
   onSelectDevice,
   onConnect,
@@ -42,13 +45,20 @@ export function ScanBluetoothScreen({
   const { t } = useTranslation();
   const count = devices.length;
 
-  const statusLabel = scanning
-    ? t('scan.status.scanning', { count })
-    : count === 1
-      ? t('scan.status.foundOne')
-      : t('scan.status.found', { count });
+  // A selected board can drop out of the list when it stops advertising.
+  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
 
-  const canConnect = selectedDeviceId !== null && !scanning;
+  const statusLabel = connecting
+    ? t('scan.status.connecting', { name: selectedDevice?.name ?? 'ESP32' })
+    : scanning
+      ? t('scan.status.scanning', { count })
+      : count === 1
+        ? t('scan.status.foundOne')
+        : t('scan.status.found', { count });
+
+  // Connecting is allowed while the scan runs: connect() stops the scan, and a
+  // board that was heard a moment ago is the easiest one to connect to.
+  const canConnect = selectedDevice !== null && !connecting;
 
   return (
     <ScreenLayout
@@ -59,11 +69,16 @@ export function ScanBluetoothScreen({
       scrollable
       footer={
         <>
-          <Button label={t('scan.connect')} disabled={!canConnect} onPress={onConnect} />
+          <Button
+            label={t('scan.connect')}
+            disabled={!canConnect}
+            loading={connecting}
+            onPress={onConnect}
+          />
           <Button
             label={t('scan.again')}
             variant="secondary"
-            disabled={scanning}
+            disabled={scanning || connecting}
             onPress={onScanAgain}
           />
         </>
@@ -71,9 +86,14 @@ export function ScanBluetoothScreen({
     >
       <View style={styles.section}>
         {error ? (
-          <StatusPill label={t(`scan.error.${error}`)} tone="danger" testID="scan-error" />
+          <StatusPill
+            label={t(`scan.error.${error}`)}
+            // A throttled scan resumes by itself; it is a notice, not a failure.
+            tone={error === 'scan_throttled' ? 'muted' : 'danger'}
+            testID="scan-error"
+          />
         ) : (
-          <StatusPill label={statusLabel} tone={scanning ? 'accent' : 'muted'} />
+          <StatusPill label={statusLabel} tone={scanning || connecting ? 'accent' : 'muted'} />
         )}
 
         <View style={styles.list}>
@@ -89,7 +109,7 @@ export function ScanBluetoothScreen({
                 device.rssi === undefined ? undefined : t('scan.signal', { rssi: device.rssi })
               }
               selected={device.id === selectedDeviceId}
-              onPress={onSelectDevice ? () => onSelectDevice(device.id) : undefined}
+              onPress={onSelectDevice && !connecting ? () => onSelectDevice(device.id) : undefined}
             />
           ))}
         </View>
