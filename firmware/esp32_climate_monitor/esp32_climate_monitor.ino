@@ -19,6 +19,12 @@
  * Wiring (DHT22): VCC -> 3V3, GND -> GND, DATA -> pin 4, with a 10k pull-up
  * between DATA and 3V3 (many DHT22 breakout boards already include one).
  *
+ * Reset button (pin 5): hold it for 2 seconds to start over. The board
+ * forgets the saved Wi-Fi network, closes the link to the phone and restarts,
+ * ready for the app again. Both LEDs flash when the reset is taken.
+ * Wiring: a push button between pin 5 and GND, no resistor. On a four-pin
+ * button use two legs that are diagonally opposite.
+ *
  * Libraries: "DHT sensor library" (Adafruit), "Adafruit Unified Sensor",
  * "ArduinoJson" (v7).
  *
@@ -50,6 +56,14 @@ static const unsigned long READ_INTERVAL_MS = 5000;
 static const uint8_t BLUE_LED_PIN = 2;
 static const uint8_t GREEN_LED_PIN = 3;
 static const unsigned long LED_BLINK_MS = 500;
+
+// Push button between this pin and GND. The pin's own pull-up is used, so it
+// reads LOW while the button is pressed.
+static const uint8_t RESET_BUTTON_PIN = 5;
+// The button has to be held this long, so a bump does not wipe the network.
+static const unsigned long RESET_HOLD_MS = 2000;
+// A button that still reads pressed this long after the start is wired wrong.
+static const unsigned long RESET_WIRING_WARN_MS = 10000;
 
 // Give up on a network after this long.
 static const unsigned long WIFI_CONNECT_TIMEOUT_MS = 20000;
@@ -96,6 +110,7 @@ enum class WifiState { Idle, Connecting, Connected, Reconnecting, Failed };
 DHT dht(DHT_PIN, DHT_TYPE);
 Preferences preferences;
 
+BLEServer *bleServer = nullptr;
 BLECharacteristic *readingsCharacteristic = nullptr;
 BLECharacteristic *wifiStatusCharacteristic = nullptr;
 
@@ -116,6 +131,14 @@ unsigned long nextAdvertiseAt = 0;
 
 bool blueLedOn = false;
 unsigned long lastLedToggleAt = 0;
+
+// The reset button only counts after it has been seen released. A four-pin
+// button wired across two legs that are joined inside reads "pressed" all the
+// time, and must not wipe the board on every start.
+bool resetButtonArmed = false;
+bool resetButtonDown = false;
+unsigned long resetButtonDownAt = 0;
+bool resetWiringWarned = false;
 
 WifiState wifiState = WifiState::Idle;
 unsigned long wifiStartedAt = 0;
@@ -474,6 +497,68 @@ void updateStatusLeds(unsigned long now) {
   }
 }
 
+// ---- Reset button --------------------------------------------------------
+
+// Forgets the saved Wi-Fi network, closes the link to the phone and restarts
+// the board, so setup can start again from the app. Only the network is
+// forgotten: the radio correction belongs to the board and stays.
+void startOver() {
+  Serial.println("Reset button held: forgetting the Wi-Fi network and restarting");
+
+  preferences.begin("wifi", false);
+  preferences.clear();
+  preferences.end();
+
+  // The Wi-Fi driver keeps its own copy of the last network. It can only be
+  // erased while Wi-Fi is on, so turn it on first; this call then turns it off.
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true, true);
+  wifiState = WifiState::Idle;
+
+  // Close the link from this side, so the phone knows at once and does not
+  // wait for a timeout.
+  if (deviceConnected) bleServer->disconnect(bleServer->getConnId());
+
+  // Both LEDs flash to show the reset was taken. The wait also gives the
+  // radio time to tell the phone that the link is closed.
+  for (int flash = 0; flash < 5; flash++) {
+    digitalWrite(BLUE_LED_PIN, HIGH);
+    digitalWrite(GREEN_LED_PIN, HIGH);
+    delay(100);
+    digitalWrite(BLUE_LED_PIN, LOW);
+    digitalWrite(GREEN_LED_PIN, LOW);
+    delay(100);
+  }
+  ESP.restart();
+}
+
+// Starts over once the reset button has been held for RESET_HOLD_MS.
+void checkResetButton(unsigned long now) {
+  bool pressed = digitalRead(RESET_BUTTON_PIN) == LOW;
+
+  if (!resetButtonArmed) {
+    if (!pressed) {
+      resetButtonArmed = true;
+    } else if (!resetWiringWarned && now >= RESET_WIRING_WARN_MS) {
+      resetWiringWarned = true;
+      Serial.println("Reset button reads pressed since the start: check its wiring "
+                     "(use two legs that are diagonally opposite)");
+    }
+    return;
+  }
+
+  if (!pressed) {
+    resetButtonDown = false;
+    return;
+  }
+  if (!resetButtonDown) {
+    resetButtonDown = true;
+    resetButtonDownAt = now;
+    return;
+  }
+  if (now - resetButtonDownAt >= RESET_HOLD_MS) startOver();
+}
+
 // ---- Setup ---------------------------------------------------------------
 
 void setup() {
@@ -489,6 +574,7 @@ void setup() {
   pinMode(GREEN_LED_PIN, OUTPUT);
   digitalWrite(BLUE_LED_PIN, LOW);
   digitalWrite(GREEN_LED_PIN, LOW);
+  pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);
 
   dht.begin();
 
@@ -502,10 +588,10 @@ void setup() {
   BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_DEFAULT);
   BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);
 
-  BLEServer *server = BLEDevice::createServer();
-  server->setCallbacks(new ServerCallbacks());
+  bleServer = BLEDevice::createServer();
+  bleServer->setCallbacks(new ServerCallbacks());
 
-  BLEService *service = server->createService(SERVICE_UUID);
+  BLEService *service = bleServer->createService(SERVICE_UUID);
 
   readingsCharacteristic = service->createCharacteristic(
       READINGS_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
@@ -624,6 +710,7 @@ void loop() {
   // updateWifi() would see a join that has already run out of time.
   handleWifiConfig();
   unsigned long now = millis();
+  checkResetButton(now);
   handleConnectionChanges(now);
   updateWifi(now);
   updateStatusLeds(now);

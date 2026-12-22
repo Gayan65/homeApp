@@ -10,6 +10,7 @@ and sends temperature and humidity readings every 5 seconds.
 - 10k pull-up resistor between DATA and 3V3 (many breakout boards include one)
 - Blue LED on pin 2, through a 220-330 ohm resistor to GND
 - Green LED on pin 3, through a 220-330 ohm resistor to GND
+- Push button between pin 5 and GND, no resistor (the reset button)
 
 ## LEDs
 
@@ -20,11 +21,11 @@ and sends temperature and humidity readings every 5 seconds.
 | Joined Wi-Fi                 | Off          | On            |
 
 **Pin numbers:** on an Arduino Nano ESP32 with the default "By Arduino pin"
-setting (Tools menu), 2, 3 and 4 in the sketch mean the D2, D3 and D4 labels on
-the board. If you switch to "By GPIO number", D2 is GPIO 5, D3 is GPIO 6 and D4
-is GPIO 7, so change the pin constants to match. On classic ESP32 boards the
-numbers are GPIO numbers, and GPIO 3 is the serial RX pin, so use another pin
-for the green LED there.
+setting (Tools menu), 2, 3, 4 and 5 in the sketch mean the D2, D3, D4 and D5
+labels on the board. If you switch to "By GPIO number", D2 is GPIO 5, D3 is
+GPIO 6, D4 is GPIO 7 and D5 is GPIO 8, so change the pin constants to match.
+On classic ESP32 boards the numbers are GPIO numbers, and GPIO 3 is the serial
+RX pin, so use another pin for the green LED there.
 
 ## Wi-Fi setup over Bluetooth
 
@@ -40,6 +41,19 @@ of reach, the board searches for 10 seconds, then turns Wi-Fi off for 20
 seconds, and repeats. It does not start a search while a phone is connected,
 and it stops a running search as soon as a phone opens a link, also one that
 fails at once, so the phone's next attempt finds a free radio.
+
+## Starting over: the reset button
+
+Hold the button for 2 seconds. Both LEDs flash, then the board forgets the
+saved Wi-Fi network, closes the link to the phone and restarts. The blue LED
+blinks again and the app can set the board up from the beginning. The radio
+correction stored by `radio_check` is kept.
+
+Wiring: one leg of the button to pin 5 (D5), the other to GND. A four-pin
+button has two pairs of legs that are joined inside. Use two legs that are
+diagonally opposite and it works whichever way round the button sits. If the
+serial monitor prints `Reset button reads pressed since the start`, the two
+wires are on joined legs: move one of them.
 
 ## Bluetooth advertising
 
