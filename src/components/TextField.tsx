@@ -18,11 +18,14 @@ const EYE_ICON_SIZE = 20;
 
 export type TextFieldProps = Omit<TextInputProps, 'style'> & {
   label: string;
+  /** Shown under the field in red, and turns the border red. */
+  error?: string;
   testID?: string;
 };
 
 export function TextField({
   label,
+  error,
   secureTextEntry = false,
   onFocus,
   onBlur,
@@ -39,11 +42,14 @@ export function TextField({
         {label}
       </Text>
 
-      <View style={[styles.field, focused && styles.fieldFocused]}>
+      <View
+        style={[styles.field, focused && styles.fieldFocused, error ? styles.fieldError : null]}
+      >
         <TextInput
           {...inputProps}
           testID={testID}
           accessibilityLabel={label}
+          accessibilityHint={error}
           placeholderTextColor={getColor('textMuted')}
           secureTextEntry={secureTextEntry && hidden}
           onFocus={(event) => {
@@ -73,6 +79,12 @@ export function TextField({
           </Pressable>
         )}
       </View>
+
+      {error && (
+        <Text variant="caption" color="danger" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
     </View>
   );
 }
@@ -97,6 +109,9 @@ const styles = StyleSheet.create({
   },
   fieldFocused: {
     borderColor: colors.accent,
+  },
+  fieldError: {
+    borderColor: colors.danger,
   },
   input: {
     flex: 1,

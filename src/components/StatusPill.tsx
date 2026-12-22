@@ -35,7 +35,8 @@ export function StatusPill({ label, tone = 'accent', testID }: StatusPillProps) 
       testID={testID}
     >
       <View style={[styles.dot, { backgroundColor: getColor(TONE_COLOR[tone]) }]} />
-      <Text variant="caption" numberOfLines={1}>
+      {/* Wraps: an error has to be readable in full on a narrow phone. */}
+      <Text variant="caption" style={styles.label}>
         {label}
       </Text>
     </View>
@@ -45,15 +46,19 @@ export function StatusPill({ label, tone = 'accent', testID }: StatusPillProps) 
 const styles = StyleSheet.create({
   pill: {
     alignSelf: 'flex-start',
-    height: 32,
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
     paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xxs,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
+  },
+  label: {
+    flexShrink: 1,
   },
   dot: {
     width: DOT_SIZE,
