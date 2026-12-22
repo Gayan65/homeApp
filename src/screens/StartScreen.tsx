@@ -13,10 +13,12 @@ import { spacing } from '../theme/spacing';
 
 export type StartScreenProps = {
   onStart: () => void;
+  /** Opens the readings stored in the backend. */
+  onOpenDashboard: () => void;
   testID?: string;
 };
 
-export function StartScreen({ onStart, testID }: StartScreenProps) {
+export function StartScreen({ onStart, onOpenDashboard, testID }: StartScreenProps) {
   const { t } = useTranslation();
 
   return (
@@ -25,6 +27,7 @@ export function StartScreen({ onStart, testID }: StartScreenProps) {
       footer={
         <>
           <Button label={t('start.action')} onPress={onStart} />
+          <Button label={t('start.dashboard')} variant="secondary" onPress={onOpenDashboard} />
           <Text variant="caption" color="textMuted" align="center">
             {t('start.hint')}
           </Text>

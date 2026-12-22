@@ -65,6 +65,48 @@ export type WifiSetup = {
   ssid: string | null;
 };
 
+/**
+ * Why the dashboard could not load readings from Supabase. Codes, not
+ * messages, like the Bluetooth errors.
+ */
+export type CloudErrorCode =
+  /** No project address and key in .env.local. */
+  | 'not_configured'
+  | 'offline'
+  | 'timeout'
+  | 'bad_key'
+  /** The key works, but the database does not let it read the table. */
+  | 'read_not_allowed'
+  | 'table_missing'
+  | 'server_error'
+  | 'bad_response';
+
+/** One row that a board uploaded. */
+export type CloudReading = {
+  /** The row's number in the database. Newer rows have higher numbers. */
+  id: number;
+  /** The board's Bluetooth address, as the firmware sends it. */
+  deviceId: string;
+  temperatureC: number;
+  humidity: number;
+  /** Epoch milliseconds when the database stored the row. */
+  recordedAt: number;
+};
+
+export type CloudReadings = {
+  /** The newest reading of all boards, however old, or null when there is none. Its board is the one shown. */
+  latest: CloudReading | null;
+  /** That board's readings of the last 24 hours, newest first. */
+  readings: CloudReading[];
+  /** Why the last load failed. Cleared by the next load that works. */
+  error: CloudErrorCode | null;
+  loading: boolean;
+  /** A load the user asked for by pulling down. */
+  refreshing: boolean;
+  /** Epoch milliseconds of the last load that worked, or null before the first one. */
+  loadedAt: number | null;
+};
+
 type DeviceState = {
   devices: Device[];
   selectedDeviceId: string | null;
@@ -73,6 +115,7 @@ type DeviceState = {
   scanning: boolean;
   error: BleErrorCode | null;
   setup: WifiSetup;
+  cloud: CloudReadings;
 };
 
 type DeviceActions = {
@@ -86,6 +129,8 @@ type DeviceActions = {
   setScanning: (scanning: boolean) => void;
   setError: (error: BleErrorCode | null) => void;
   setSetup: (setup: WifiSetup) => void;
+  /** Changes the given fields of the dashboard's readings and keeps the rest. */
+  setCloud: (change: Partial<CloudReadings>) => void;
   /** Returns the store to its initial state. */
   reset: () => void;
 };
@@ -93,6 +138,15 @@ type DeviceActions = {
 export type DeviceStore = DeviceState & DeviceActions;
 
 export const IDLE_SETUP: WifiSetup = { phase: 'idle', failedAt: null, failure: null, ssid: null };
+
+const INITIAL_CLOUD: CloudReadings = {
+  latest: null,
+  readings: [],
+  error: null,
+  loading: false,
+  refreshing: false,
+  loadedAt: null,
+};
 
 const initialState: DeviceState = {
   devices: [],
@@ -102,6 +156,7 @@ const initialState: DeviceState = {
   scanning: false,
   error: null,
   setup: IDLE_SETUP,
+  cloud: INITIAL_CLOUD,
 };
 
 export const useDeviceStore = create<DeviceStore>()((set) => ({
@@ -130,6 +185,8 @@ export const useDeviceStore = create<DeviceStore>()((set) => ({
   setError: (error) => set({ error }),
 
   setSetup: (setup) => set({ setup }),
+
+  setCloud: (change) => set((state) => ({ cloud: { ...state.cloud, ...change } })),
 
   reset: () => set({ ...initialState, devices: [] }),
 }));

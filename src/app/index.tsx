@@ -6,5 +6,10 @@ import { StartScreen } from '../screens/StartScreen';
 export default function StartRoute() {
   const router = useRouter();
 
-  return <StartScreen onStart={() => router.push('/scan')} />;
+  return (
+    <StartScreen
+      onStart={() => router.push('/scan')}
+      onOpenDashboard={() => router.push('/dashboard')}
+    />
+  );
 }
