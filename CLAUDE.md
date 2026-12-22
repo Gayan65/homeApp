@@ -8,10 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Two programs that must stay in step:
 
-- **The app** (`src/`): Expo SDK 58, React Native 0.88, Expo Router, TypeScript. It finds an ESP32 climate sensor over Bluetooth LE and gives it Wi-Fi credentials.
+- **The app** (`src/`): Expo SDK 58, React Native 0.88, Expo Router, TypeScript. It finds an ESP32 climate sensor over Bluetooth LE and gives it Wi-Fi credentials, and it shows the readings that the board stored in Supabase.
 - **The firmware** (`firmware/esp32_climate_monitor/`): an Arduino sketch for an Arduino Nano ESP32 (ESP32-S3) with a DHT22 sensor.
 
-`backend/supabase/schema.sql` defines the Supabase table that the board uploads readings to; there is no server code. Two more sketches are for fault finding. `firmware/ble_connect_test/` is the smallest sketch the app can connect to, for telling a board or phone problem from a problem in the main sketch; its pass mark is "phone connected" on the serial port, and the app then reports `firmware_outdated` because the sketch has no Wi-Fi characteristics. `firmware/radio_check/` measures whether a board's Bluetooth radio is on frequency and stores a correction on the board when it is not.
+`backend/supabase/schema.sql` defines the Supabase table that the board uploads readings to and the app reads from; there is no server code. A change to the table's access rules also goes in a small file of its own (such as `add_app_read_access.sql`) for projects that already exist, because nobody but the project's owner can run SQL there. Two more sketches are for fault finding. `firmware/ble_connect_test/` is the smallest sketch the app can connect to, for telling a board or phone problem from a problem in the main sketch; its pass mark is "phone connected" on the serial port, and the app then reports `firmware_outdated` because the sketch has no Wi-Fi characteristics. `firmware/radio_check/` measures whether a board's Bluetooth radio is on frequency and stores a correction on the board when it is not.
 
 ## Commands
 
@@ -42,17 +42,20 @@ The `arduino:esp32` core is based on arduino-esp32 2.0.x (ESP-IDF 4.4, Bluedroid
 
 ## App architecture
 
-Screen flow: `/` (start) → `/scan` → `/wifi` → `/sending`.
+Screen flow: `/` (start) → `/scan` → `/wifi` → `/sending` for setup, and `/` → `/dashboard` for the stored readings.
 
 Three layers, each with one job:
 
-- **Routes** (`src/app/*.tsx`) are thin. They read the store, call the BLE service, and render one screen. Only route files live in `src/app/`.
-- **Screens** (`src/screens/`) and **components** (`src/components/`) are presentational. They get everything through props and never import the store or the BLE service.
+- **Routes** (`src/app/*.tsx`) are thin. They read the store, call a service, and render one screen. Only route files live in `src/app/`.
+- **Screens** (`src/screens/`) and **components** (`src/components/`) are presentational. They get everything through props and never import the store or a service.
 - **BLE service** (`src/bluetooth/bleService.ts`) is the only module that imports `react-native-ble-plx`. It holds module-level state (one radio, one connection) and writes results to the store.
+- **Cloud service** (`src/cloud/`) is the only code that talks to Supabase, with plain `fetch` and no client library. `cloudService.ts` loads readings while the dashboard is in front and the app is open (once a minute, on "Refresh now" or pull to refresh, and again when the app returns from the background) and writes them to the store. Every start, stop and load bumps a session counter, as in the BLE service, so a late answer is dropped. `readingsApi.ts` never throws: each failure is a `CloudErrorCode`, and a failed load keeps the readings of the last good one. The dashboard shows one board, the one with the newest row. The first load fetches that board's last 24 hours in pages of 500, because Supabase caps the rows of one answer; later loads fetch only rows with a higher `id` than the newest one held. `history.ts` (chart lines, scales, min/avg/max), `comfort.ts` (comfort ranges and bar scales), `parseReadings.ts` and `src/components/chartPath.ts` have no React Native imports, so they can be run with Node. Temperature and humidity are two charts, each with its own scale and its values at the side (`roundScale` picks round numbers). Do not put both in one chart: they have different units, and one chart would need two scales.
+
+The app's Supabase address and publishable key come from `.env.local` (git-ignored; copy `.env.example`) as `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY`. Expo only fills these in where `process.env.EXPO_PUBLIC_...` is written out in full, which is done in `src/cloud/config.ts` and nowhere else. They are the same two values as in the firmware's `cloud_config.h`.
 
 State is one Zustand store (`src/store/deviceStore.ts`). It is not persisted and never holds the Wi-Fi password; the password lives in the Wi-Fi route's component state and is passed straight to `startWifiSetup`.
 
-Errors are codes, not messages. `BleErrorCode` and `SetupFailure` in the store are mapped to text with `t('scan.error.<code>')` and `t('sending.error.<failure>')`. Adding a code without adding its key to `src/i18n/en.ts` fails the typecheck. All user-facing text goes through `useTranslation()`; colors, spacing and type come from `src/theme/`.
+Errors are codes, not messages. `BleErrorCode`, `SetupFailure` and `CloudErrorCode` in the store are mapped to text with `t('scan.error.<code>')`, `t('sending.error.<failure>')` and `t('dashboard.error.<code>')`. Adding a code without adding its key to `src/i18n/en.ts` fails the typecheck. All user-facing text goes through `useTranslation()`; colors, spacing and type come from `src/theme/`.
 
 ## The contract with the firmware
 
@@ -65,6 +68,7 @@ These pairs must change together:
 | `readings.ts` (`{"t":24.6,"h":48.0}`)                 | `readAndSendSensor()`                   |
 | Credential limits in `constants.ts`, `BLE_MTU`        | `CRED_*` constants, `BLE_MTU_BYTES`     |
 | `REQUIRED_CHARACTERISTICS` (else `firmware_outdated`) | characteristics created in `setup()`    |
+| Column names in `src/cloud/parseReadings.ts`          | `uploadReading()`, and `schema.sql`     |
 
 All values travel as JSON text. The library exchanges base64, which `codec.ts` and `readings.ts` convert by hand.
 
@@ -86,7 +90,7 @@ In the firmware, the same radio serves Wi-Fi and Bluetooth. While Wi-Fi searches
 
 **Radio correction.** `radio_check` stores a per-board frequency correction in flash (Preferences namespace `radio`, key `trim_khz`, in kHz; the same two names are in all three sketches, and the value survives uploads). `applyRadioCorrection()` in the main and test sketches applies it after `BLEDevice::init()` with two internal functions of Espressif's radio library: `chip_v7_set_chan_offset(trim)` moves every channel of the radio and also switches on a resampler meant for Wi-Fi, and `phy_freq_correct(0, 0)` switches that resampler off again. Keep both calls, in that order. With the resampler on, the board receives but its replies no longer reach a phone: the test phone found nothing in 45 seconds, against a connect within two seconds with it off. Nothing else in the SDK calls these functions, so the correction lasts until the next reset. On the development board the correction is −168 kHz, and any value from −60 to −300 connects; without it the Android phone never connected.
 
-**Cloud upload.** While Wi-Fi is connected the board stores one reading a minute as a row in a Supabase table: an HTTPS POST to `<SUPABASE_URL>/rest/v1/readings` with the publishable key, checked against the root certificates built into the core (`_binary_x509_crt_bundle_start`). The address and key come from `cloud_config.h`, which is git-ignored (copy `cloud_config.example.h`); without it the upload code is compiled out and the sketch says `Cloud upload is off`. The request runs on its own task (`cloudTask`), fed from `loop()` through a one-slot queue, because it blocks for a second or more and `loop()` must keep serving the phone, the LEDs and the button. The column names in `uploadReading()` must match `backend/supabase/schema.sql`. The key may only insert (row level security), so the request asks for no row back (`Prefer: return=minimal`); the app does not read from Supabase yet, and it will need a select policy when it does.
+**Cloud upload.** While Wi-Fi is connected the board stores one reading a minute as a row in a Supabase table: an HTTPS POST to `<SUPABASE_URL>/rest/v1/readings` with the publishable key, checked against the root certificates built into the core (`_binary_x509_crt_bundle_start`). The address and key come from `cloud_config.h`, which is git-ignored (copy `cloud_config.example.h`); without it the upload code is compiled out and the sketch says `Cloud upload is off`. The request runs on its own task (`cloudTask`), fed from `loop()` through a one-slot queue, because it blocks for a second or more and `loop()` must keep serving the phone, the LEDs and the button. The column names in `uploadReading()` must match `backend/supabase/schema.sql`. The key may only insert (row level security), so the request asks for no row back (`Prefer: return=minimal`); the app reads the rows with the same key, which the table's select policy allows.
 
 ## Debugging Bluetooth on a phone
 

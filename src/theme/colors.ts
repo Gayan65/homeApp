@@ -27,6 +27,7 @@ export const colors = {
   successSoft: '#0F3A2E',
 
   danger: '#F87171',
+  dangerSoft: '#3A1A1E',
 } as const satisfies Record<string, HexColor>;
 
 export type ColorToken = keyof typeof colors;

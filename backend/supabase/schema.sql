@@ -1,11 +1,17 @@
--- Supabase table for the readings that the ESP32 boards upload.
+-- Supabase table for the readings that the ESP32 boards upload and the app
+-- shows on its dashboard.
 --
--- Run this once in the SQL Editor of the Supabase project.
+-- Run this once in the SQL Editor of a new Supabase project. A project whose
+-- table was created before the app had a dashboard needs only
+-- add_app_read_access.sql.
 --
 -- The board sends one row a minute with the project's publishable key:
 --   POST /rest/v1/readings   {"device_id":"E0:72:...","temperature":24.6,"humidity":48.0}
+-- The app reads the newest rows with the same key:
+--   GET /rest/v1/readings?select=device_id,temperature,humidity,created_at&order=created_at.desc
 -- The names here must match uploadReading() in
--- firmware/esp32_climate_monitor/esp32_climate_monitor.ino.
+-- firmware/esp32_climate_monitor/esp32_climate_monitor.ino and
+-- src/cloud/parseReadings.ts in the app.
 
 create table public.readings (
   id bigint generated always as identity primary key,
@@ -20,16 +26,25 @@ create table public.readings (
 );
 
 create index readings_device_time on public.readings (device_id, created_at desc);
+-- For the dashboard, which asks for the newest rows of all boards.
+create index readings_time on public.readings (created_at desc);
 
--- The publishable key is on every board, so treat it as public. With it a
--- client may add rows and nothing else: it cannot read, change or delete them.
+-- The publishable key is on every board and in the app, so treat it as
+-- public. With it a client may add rows and read them, and nothing else: it
+-- cannot change or delete them. Anyone who has the key can read every reading.
 alter table public.readings enable row level security;
 
 revoke all on table public.readings from anon, authenticated;
-grant insert on table public.readings to anon;
+grant insert, select on table public.readings to anon;
 
 create policy "Boards can add readings"
   on public.readings
   for insert
   to anon
   with check (true);
+
+create policy "The app can read readings"
+  on public.readings
+  for select
+  to anon
+  using (true);

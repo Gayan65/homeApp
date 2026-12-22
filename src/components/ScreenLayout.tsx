@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import type { ReactElement, ReactNode } from 'react';
+import { ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../theme/colors';
@@ -25,6 +25,8 @@ export type ScreenLayoutProps = {
   onBack?: () => void;
   footer?: ReactNode;
   scrollable?: boolean;
+  /** Pull to refresh. Only used when `scrollable` is set. */
+  refreshControl?: ReactElement<RefreshControlProps>;
   children?: ReactNode;
   testID?: string;
 };
@@ -35,6 +37,7 @@ export function ScreenLayout({
   onBack,
   footer,
   scrollable = false,
+  refreshControl,
   children,
   testID,
 }: ScreenLayoutProps) {
@@ -46,6 +49,7 @@ export function ScreenLayout({
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      refreshControl={refreshControl}
     >
       {children}
     </ScrollView>
