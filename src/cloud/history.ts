@@ -7,8 +7,6 @@ import type { CloudReading } from '../store/deviceStore';
  */
 
 export const HISTORY_MS = 24 * 60 * 60 * 1000;
-/** A board uploads once a minute. After this long without a row it counts as offline. */
-export const LIVE_WINDOW_MS = 5 * 60 * 1000;
 /** Points on the chart: one for every half hour. */
 export const HISTORY_POINTS = 48;
 

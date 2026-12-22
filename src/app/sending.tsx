@@ -1,6 +1,7 @@
 import { Stack, useRouter } from 'expo-router';
 
 import { cancelWifiSetup, disconnect } from '../bluetooth/bleService';
+import { expectBoard } from '../cloud/cloudService';
 import { useTranslation } from '../i18n';
 import {
   SendingCredentialsScreen,
@@ -65,9 +66,15 @@ export default function SendingRoute() {
 
   // Bluetooth was only needed for the setup. A board that stays linked does
   // not advertise, so no phone (this one included) would find it in a scan.
+  //
+  // Then on to the dashboard, with the start screen under it for the back
+  // button. The board stores its first reading a few seconds after it joins
+  // Wi-Fi, which may be after this tap, so the dashboard is told to wait for it.
   const finish = () => {
     void disconnect();
+    expectBoard();
     router.dismissTo('/');
+    router.push('/dashboard');
   };
 
   return (

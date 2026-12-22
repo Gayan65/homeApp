@@ -1,21 +1,11 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { AppState } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useMemo } from 'react';
 
-import {
-  refreshReadings,
-  startWatchingReadings,
-  stopWatchingReadings,
-} from '../cloud/cloudService';
+import { refreshReadings } from '../cloud/cloudService';
 import { HUMIDITY_SCALE, TEMPERATURE_SCALE, barFraction, comfortLevel } from '../cloud/comfort';
-import {
-  HISTORY_MS,
-  LIVE_WINDOW_MS,
-  ageOf,
-  buildHistory,
-  type History,
-  type Series,
-} from '../cloud/history';
+import { HISTORY_MS, ageOf, buildHistory, type History, type Series } from '../cloud/history';
+import { backendTime, boardState } from '../cloud/presence';
+import { useBoardWatch } from '../cloud/useBoardWatch';
 import { useTranslation, type TranslationKey, type TranslationParams } from '../i18n';
 import {
   DashboardScreen,
@@ -24,9 +14,6 @@ import {
   type DashboardStatus,
 } from '../screens/DashboardScreen';
 import { useDeviceStore, type CloudReading } from '../store/deviceStore';
-
-/** How often "online" and "3 minutes ago" are worked out again between loads. */
-const CLOCK_TICK_MS = 15000;
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -83,14 +70,13 @@ function toScreenBoard(
   latest: CloudReading,
   history: History,
   now: number,
+  online: boolean,
   t: Translate,
 ): DashboardBoard {
-  const age = ageOf(latest, now);
-
   return {
     id: latest.deviceId,
-    online: age <= LIVE_WINDOW_MS,
-    lastReadingAge: ageText(age, t),
+    online,
+    lastReadingAge: ageText(ageOf(latest, now), t),
     temperature: {
       value: oneDecimal(latest.temperatureC),
       fraction: barFraction(latest.temperatureC, TEMPERATURE_SCALE),
@@ -114,64 +100,51 @@ function toScreenBoard(
  * the backend. No Bluetooth is involved, so it works wherever the phone has
  * internet.
  *
- * Readings load while this screen is in front and the app is open, and stop
- * when either ends.
+ * Opened by "Done" after a setup, when the board's first reading may still be
+ * on its way, and by "View readings" on the start screen. Readings load while
+ * this screen is in front and the app is open, and stop when either ends.
  */
 export default function DashboardRoute() {
   const router = useRouter();
   const { t } = useTranslation();
 
   const cloud = useDeviceStore((s) => s.cloud);
-  const [clock, setClock] = useState(() => Date.now());
+  const clock = useBoardWatch();
+  // An answer that just arrived is newer than the last tick of the clock.
+  const phoneNow = Math.max(clock, cloud.checkedAt ?? 0);
+  const state = boardState(cloud, phoneNow);
 
-  useFocusEffect(
-    useCallback(() => {
-      startWatchingReadings();
-      // Stop while the app is in the background, and load again on return. The
-      // system also reports "active" when nothing changed, which must not
-      // start a second load.
-      let paused = false;
-      const appState = AppState.addEventListener('change', (state) => {
-        if (state !== 'active') {
-          paused = true;
-          stopWatchingReadings();
-        } else if (paused) {
-          paused = false;
-          startWatchingReadings();
-        }
-      });
-      const tick = setInterval(() => setClock(Date.now()), CLOCK_TICK_MS);
-
-      return () => {
-        appState.remove();
-        clearInterval(tick);
-        stopWatchingReadings();
-      };
-    }, []),
-  );
-
-  // The chart covers the 24 hours before the last load, so it only moves when
+  // The charts cover the 24 hours before the last load, so they only move when
   // new readings arrive and not with every tick of the clock.
-  const loadedAt = cloud.loadedAt ?? 0;
-  const history = useMemo(() => buildHistory(cloud.readings, loadedAt), [cloud.readings, loadedAt]);
+  const chartEnd = backendTime(cloud, cloud.loadedAt ?? 0);
+  const history = useMemo(() => buildHistory(cloud.readings, chartEnd), [cloud.readings, chartEnd]);
 
-  // A load that just finished is newer than the last tick of the clock.
-  const now = Math.max(clock, loadedAt);
-  const board = cloud.latest ? toScreenBoard(cloud.latest, history, now, t) : undefined;
+  // Old readings are shown once the backend has answered, with what is wrong
+  // above them. Before that, and while a new board's first reading is on its
+  // way, the screen waits.
+  const waiting = state === 'checking' || state === 'expected';
+  const board =
+    cloud.latest && !waiting
+      ? toScreenBoard(cloud.latest, history, backendTime(cloud, phoneNow), state === 'live', t)
+      : undefined;
 
-  const status: DashboardStatus = board
-    ? 'ready'
-    : cloud.error
-      ? 'failed'
-      : cloud.loadedAt === null
-        ? 'loading'
-        : 'empty';
+  const loadError = cloud.error ? t(`dashboard.error.${cloud.error}`) : undefined;
+  const status: DashboardStatus = board ? 'ready' : waiting ? 'loading' : 'failed';
+  const problem =
+    state === 'silent'
+      ? t('dashboard.silent')
+      : state === 'none'
+        ? t('dashboard.noReadings')
+        : board && loadError
+          ? t('dashboard.notRefreshed', { reason: loadError })
+          : loadError;
 
   return (
     <DashboardScreen
       status={status}
       board={board}
-      errorMessage={cloud.error ? t(`dashboard.error.${cloud.error}`) : undefined}
+      loadingText={t(state === 'expected' ? 'dashboard.waiting' : 'dashboard.loading')}
+      problem={problem}
       refreshing={cloud.refreshing}
       onRefresh={refreshReadings}
       // Opened by a link there is no screen to go back to; then go to the start.

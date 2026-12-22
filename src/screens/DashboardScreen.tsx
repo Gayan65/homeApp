@@ -23,11 +23,9 @@ import { spacing } from '../theme/spacing';
  */
 
 export type DashboardStatus =
-  /** First load, nothing to show yet. */
+  /** Nothing to show yet: the first answer, or a new board's first reading, is on its way. */
   | 'loading'
-  /** Loaded, and no board has stored a reading. */
-  | 'empty'
-  /** Could not load, and there is nothing from before to show. */
+  /** There is nothing to show, and `problem` says why. */
   | 'failed'
   | 'ready';
 
@@ -71,8 +69,13 @@ export type DashboardScreenProps = {
   status: DashboardStatus;
   /** Set when `status` is ready. */
   board?: DashboardBoard;
-  /** Why the last load failed. With `status` ready it is shown above the old readings. */
-  errorMessage?: string;
+  /** What is shown under the spinner while `status` is loading. */
+  loadingText: string;
+  /**
+   * What is wrong, such as that the board has stopped sending or that the
+   * last load failed. With `status` ready it is shown above the old readings.
+   */
+  problem?: string;
   /** True while a load that the user asked for is running. */
   refreshing: boolean;
   onRefresh: () => void;
@@ -83,7 +86,8 @@ export type DashboardScreenProps = {
 export function DashboardScreen({
   status,
   board,
-  errorMessage,
+  loadingText,
+  problem,
   refreshing,
   onRefresh,
   onBack,
@@ -170,18 +174,7 @@ export function DashboardScreen({
           <View style={styles.center} accessibilityLiveRegion="polite">
             <ActivityIndicator color={colors.text} size="large" />
             <Text variant="body" color="textMuted" align="center">
-              {t('dashboard.loading')}
-            </Text>
-          </View>
-        )}
-
-        {status === 'empty' && (
-          <View style={styles.center}>
-            <Text variant="heading" align="center">
-              {t('dashboard.empty.title')}
-            </Text>
-            <Text variant="body" color="textMuted" align="center">
-              {t('dashboard.empty.body')}
+              {loadingText}
             </Text>
           </View>
         )}
@@ -192,19 +185,14 @@ export function DashboardScreen({
               {t('dashboard.failedTitle')}
             </Text>
             <Text variant="body" color="danger" align="center">
-              {errorMessage}
+              {problem}
             </Text>
           </View>
         )}
 
         {status === 'ready' && board && (
           <>
-            {errorMessage && (
-              <StatusPill
-                tone="danger"
-                label={t('dashboard.notRefreshed', { reason: errorMessage })}
-              />
-            )}
+            {problem && <StatusPill tone="danger" label={problem} />}
             {!board.online && (
               <StatusPill
                 tone="muted"

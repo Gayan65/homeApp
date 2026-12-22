@@ -89,6 +89,10 @@ saved Wi-Fi network, closes the link to the phone and restarts. The blue LED
 blinks again and the app can set the board up from the beginning. The radio
 correction stored by `radio_check` is kept.
 
+The board cannot tell the app that it was reset: it only stops storing
+readings. About 3 minutes after the last one, the app says that the board has
+stopped sending and offers Start again.
+
 Wiring: one leg of the button to pin 5 (D5), the other to GND. A four-pin
 button has two pairs of legs that are joined inside. Use two legs that are
 diagonally opposite and it works whichever way round the button sits. If the
