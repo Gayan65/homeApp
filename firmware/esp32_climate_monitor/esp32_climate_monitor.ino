@@ -6,6 +6,9 @@
  * - Receives Wi-Fi credentials from the app over BLE, joins the network, and
  *   reports progress on a status characteristic.
  * - Saves the network once it connects, and rejoins it after a reboot.
+ * - While Wi-Fi is connected, stores a reading in a Supabase table once a
+ *   minute. This needs the project's address and key in cloud_config.h (copy
+ *   cloud_config.example.h); without them everything else works as before.
  *
  * LEDs:
  *   Blue  (pin 2): blinks while waiting for the app, on when the app is
@@ -38,8 +41,26 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <DHT.h>
+#include <HTTPClient.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+// The address and key of the Supabase project. cloud_config.h is each
+// developer's own file and is not in git. Without it, or with the values left
+// empty, the sketch builds and runs as before and only does not upload.
+#if __has_include("cloud_config.h")
+#include "cloud_config.h"
+#define CLOUD_CONFIG_FOUND true
+#else
+#define CLOUD_CONFIG_FOUND false
+#endif
+#ifndef SUPABASE_URL
+#define SUPABASE_URL ""
+#endif
+#ifndef SUPABASE_KEY
+#define SUPABASE_KEY ""
+#endif
 
 // ---- Configuration -------------------------------------------------------
 
@@ -98,6 +119,17 @@ static const size_t CRED_PASSWORD_MAX_LEN = 63;
 static const size_t CRED_PASSWORD_MIN_LEN = 8;
 static const size_t CRED_PAYLOAD_MAX_BYTES = 200;
 
+// The table that readings go to (see backend/supabase/schema.sql).
+static const char *CLOUD_TABLE = "readings";
+// One row a minute. The sensor is read more often for the app, but every
+// reading as a row would fill a free database within months.
+static const unsigned long UPLOAD_INTERVAL_MS = 60000;
+// Give up on one upload after this long, for each of: connecting, the secure
+// handshake, and waiting for the answer.
+static const unsigned long CLOUD_TIMEOUT_MS = 8000;
+// The secure handshake needs more stack than a small task has by default.
+static const uint32_t CLOUD_TASK_STACK_BYTES = 10240;
+
 // Where the radio_check sketch stores this board's frequency correction, in
 // kHz. The same namespace and key are in radio_check and ble_connect_test.
 static const char *RADIO_NAMESPACE = "radio";
@@ -151,6 +183,20 @@ char candidatePassword[CRED_PASSWORD_MAX_LEN + 1] = {0};
 
 // Set by the Wi-Fi event task, read in loop().
 volatile uint8_t lastDisconnectReason = 0;
+
+struct CloudReading {
+  float temperature;
+  float humidity;
+};
+// Hands readings from loop() to the upload task. It has one slot: a newer
+// reading replaces one that is still waiting. Stays null when uploading is off.
+QueueHandle_t cloudQueue = nullptr;
+// This board's Bluetooth address, sent with every row to tell boards apart.
+char cloudDeviceId[18] = {0};
+unsigned long lastUploadAt = 0;
+// Upload the next reading without waiting for the interval: set at the start
+// and whenever Wi-Fi connects.
+bool uploadNextReading = true;
 
 // Credentials written by the app. The BLE task copies the raw bytes here and
 // loop() parses them, so no heavy work happens on the BLE task.
@@ -417,6 +463,7 @@ void updateWifi(unsigned long now) {
         wifiState = WifiState::Connected;
         if (saveOnConnect) saveCredentials();
         publishWifiStatus("connected", nullptr, WiFi.localIP().toString().c_str());
+        uploadNextReading = true;
         // Send a reading straight away so the app's "first reading" step finishes quickly.
         lastReadAt = now - READ_INTERVAL_MS;
         break;
@@ -457,6 +504,7 @@ void updateWifi(unsigned long now) {
       } else if (linkUp) {
         wifiState = WifiState::Connected;
         publishWifiStatus("connected", nullptr, WiFi.localIP().toString().c_str());
+        uploadNextReading = true;
       } else if (now - wifiPhaseStartedAt >= WIFI_RETRY_WINDOW_MS) {
         wifiResting = true;
         wifiPhaseStartedAt = now;
@@ -468,6 +516,107 @@ void updateWifi(unsigned long now) {
     case WifiState::Failed:
       break;
   }
+}
+
+// ---- Cloud upload --------------------------------------------------------
+
+// The list of trusted root certificates that is built into the core. With it
+// the board checks that the server it reaches really is Supabase.
+extern const uint8_t rootCertificates[] asm("_binary_x509_crt_bundle_start");
+
+bool cloudConfigured() {
+  return SUPABASE_URL[0] != '\0' && SUPABASE_KEY[0] != '\0';
+}
+
+// Stores one reading as a new row: POST <project address>/rest/v1/readings.
+// Runs on the upload task, because it waits on the network for a second or
+// more and loop() must keep serving the app, the LEDs and the button.
+void uploadReading(const CloudReading &reading) {
+  String url = SUPABASE_URL;
+  while (url.endsWith("/")) url.remove(url.length() - 1);
+  url += "/rest/v1/";
+  url += CLOUD_TABLE;
+
+  char payload[112];
+  int length = snprintf(payload, sizeof(payload), "{\"device_id\":\"%s\",\"temperature\":%.1f,\"humidity\":%.1f}",
+                        cloudDeviceId, reading.temperature, reading.humidity);
+  if (length <= 0 || length >= (int)sizeof(payload)) return;
+
+  WiFiClientSecure client;
+  client.setCACertBundle(rootCertificates);
+  client.setHandshakeTimeout(CLOUD_TIMEOUT_MS / 1000);
+
+  HTTPClient http;
+  http.setConnectTimeout(CLOUD_TIMEOUT_MS);
+  http.setTimeout(CLOUD_TIMEOUT_MS);
+  if (!http.begin(client, url)) {
+    Serial.println("Cloud upload failed: SUPABASE_URL in cloud_config.h is not a valid address");
+    return;
+  }
+  // The key goes in both headers, as in Supabase's own example for this API.
+  http.addHeader("apikey", SUPABASE_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SUPABASE_KEY);
+  http.addHeader("Content-Type", "application/json");
+  // Ask for no row back: the key may add rows but may not read them.
+  http.addHeader("Prefer", "return=minimal");
+
+  int code = http.POST((uint8_t *)payload, length);
+  if (code >= 200 && code < 300) {
+    Serial.printf("Cloud upload stored: %s\n", payload);
+  } else if (code > 0) {
+    // The server answered with an error, and its text says why: a wrong key,
+    // a table that does not exist, or a missing permission.
+    Serial.printf("Cloud upload refused, HTTP %d: %s\n", code, http.getString().substring(0, 200).c_str());
+  } else {
+    Serial.printf("Cloud upload failed: %s\n", HTTPClient::errorToString(code).c_str());
+  }
+  http.end();
+}
+
+void cloudTask(void *unused) {
+  CloudReading reading;
+  for (;;) {
+    if (xQueueReceive(cloudQueue, &reading, portMAX_DELAY) != pdTRUE) continue;
+    if (WiFi.status() == WL_CONNECTED) uploadReading(reading);
+  }
+}
+
+// Call after BLEDevice::init(): the board's address is known from then on.
+void startCloudUpload() {
+  if (!CLOUD_CONFIG_FOUND) {
+    // The Arduino IDE only builds the files in the folder of the sketch it has
+    // open. A sketch pasted into a new IDE window has no cloud_config.h.
+    Serial.println("Cloud upload is off: there is no cloud_config.h in the folder of this sketch");
+    return;
+  }
+  if (!cloudConfigured()) {
+    Serial.println("Cloud upload is off: SUPABASE_URL or SUPABASE_KEY in cloud_config.h is empty");
+    return;
+  }
+
+  String address = BLEDevice::getAddress().toString().c_str();
+  address.toUpperCase();
+  strlcpy(cloudDeviceId, address.c_str(), sizeof(cloudDeviceId));
+
+  cloudQueue = xQueueCreate(1, sizeof(CloudReading));
+  if (cloudQueue && xTaskCreate(cloudTask, "cloud", CLOUD_TASK_STACK_BYTES, nullptr, 1, nullptr) == pdPASS) {
+    Serial.printf("Cloud upload is on: one reading a minute as device %s\n", cloudDeviceId);
+    return;
+  }
+  if (cloudQueue) vQueueDelete(cloudQueue);
+  cloudQueue = nullptr;
+  Serial.println("Cloud upload is off: not enough memory to start it");
+}
+
+// Hands a reading to the upload task when Wi-Fi is up and an upload is due.
+void queueCloudUpload(unsigned long now, float temperature, float humidity) {
+  if (!cloudQueue || wifiState != WifiState::Connected) return;
+  if (!uploadNextReading && now - lastUploadAt < UPLOAD_INTERVAL_MS) return;
+
+  uploadNextReading = false;
+  lastUploadAt = now;
+  CloudReading reading = {temperature, humidity};
+  xQueueOverwrite(cloudQueue, &reading);
 }
 
 // ---- LEDs ----------------------------------------------------------------
@@ -623,6 +772,7 @@ void setup() {
   Serial.printf("Advertising as %s at %s. Waiting for the app.\n", DEVICE_NAME,
                 BLEDevice::getAddress().toString().c_str());
 
+  startCloudUpload();
   startSavedWifi();
 }
 
@@ -702,6 +852,7 @@ void readAndSendSensor(unsigned long now) {
   }
 
   Serial.printf("T=%.1f C  H=%.1f %%  connected=%d\n", temperature, humidity, deviceConnected);
+  queueCloudUpload(now, temperature, humidity);
 }
 
 void loop() {

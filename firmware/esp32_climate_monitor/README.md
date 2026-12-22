@@ -42,6 +42,46 @@ seconds, and repeats. It does not start a search while a phone is connected,
 and it stops a running search as soon as a phone opens a link, also one that
 fails at once, so the phone's next attempt finds a free radio.
 
+## Sending readings to Supabase
+
+While Wi-Fi is connected, the board stores one reading a minute as a row in a
+Supabase table. It does this by itself, also when no phone is connected. The
+first row is sent as soon as Wi-Fi connects.
+
+Set it up once:
+
+1. Create a project at supabase.com.
+2. Open the project's SQL Editor, paste the contents of
+   [`backend/supabase/schema.sql`](../../backend/supabase/schema.sql) and run
+   it. This creates the `readings` table and lets the publishable key add rows,
+   and nothing else.
+3. Copy `cloud_config.example.h` to `cloud_config.h` in this folder. Fill in
+   the project URL (like `https://abcdefghijklmnop.supabase.co`) and the
+   publishable key (Settings > API Keys, it starts with `sb_publishable_`).
+   Never use a secret key: anyone who holds the board can read the key out.
+4. Upload the sketch.
+
+`cloud_config.h` is not committed to git. Without it, or with the two values
+empty, the sketch works as before and prints `Cloud upload is off` with the
+reason. The Arduino IDE only builds the files in the folder of the sketch it
+has open, so open `esp32_climate_monitor.ino` from this folder (File > Open).
+A sketch pasted into a new IDE window has no `cloud_config.h` beside it.
+
+The serial monitor shows each upload:
+
+- `Cloud upload stored: {...}`: the row is in the table. Look at it in the
+  Table Editor of the Supabase dashboard.
+- `Cloud upload refused, HTTP ...`: Supabase answered with an error, and the
+  text after it says why. The usual causes are a wrong key, a table that was
+  not created, or a typing mistake in the URL.
+- `Cloud upload failed: ...`: the board did not reach Supabase. Check that the
+  Wi-Fi network has internet access.
+
+A failed upload is not repeated; the next reading goes a minute later. Each
+row carries the board's Bluetooth address as `device_id`, and the database
+sets the time. To send more or less often, change `UPLOAD_INTERVAL_MS`: the
+free plan holds 500 MB, which one row a minute does not fill for years.
+
 ## Starting over: the reset button
 
 Hold the button for 2 seconds. Both LEDs flash, then the board forgets the
