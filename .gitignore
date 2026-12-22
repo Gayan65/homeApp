@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# firmware: each developer's own Supabase address and key
+firmware/esp32_climate_monitor/cloud_config.h
