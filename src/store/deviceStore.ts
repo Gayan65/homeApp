@@ -105,6 +105,18 @@ export type CloudReadings = {
   refreshing: boolean;
   /** Epoch milliseconds of the last load that worked, or null before the first one. */
   loadedAt: number | null;
+  /**
+   * Epoch milliseconds when the backend last answered, well or with an error,
+   * since a screen started watching. Null while nothing is known yet.
+   */
+  checkedAt: number | null;
+  /**
+   * A board was just set up over Bluetooth: until this time it counts as
+   * connected, also before its first reading has arrived.
+   */
+  expectBoardUntil: number | null;
+  /** The backend's clock minus the phone's clock, in milliseconds. */
+  clockOffsetMs: number;
 };
 
 type DeviceState = {
@@ -146,6 +158,9 @@ const INITIAL_CLOUD: CloudReadings = {
   loading: false,
   refreshing: false,
   loadedAt: null,
+  checkedAt: null,
+  expectBoardUntil: null,
+  clockOffsetMs: 0,
 };
 
 const initialState: DeviceState = {

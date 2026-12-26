@@ -42,14 +42,27 @@ The `arduino:esp32` core is based on arduino-esp32 2.0.x (ESP-IDF 4.4, Bluedroid
 
 ## App architecture
 
-Screen flow: `/` (start) → `/scan` → `/wifi` → `/sending` for setup, and `/` → `/dashboard` for the stored readings.
+Screen flow: `/` (start) → `/scan` → `/wifi` → `/sending` → `/dashboard`, with `/` kept under the dashboard for its back button.
+
+The start screen offers one thing at a time, decided by `boardState()` in `src/cloud/presence.ts`:
+
+| Board state | Meaning                                                        | Start screen                      |
+| ----------- | -------------------------------------------------------------- | --------------------------------- |
+| `none`      | the backend holds no reading                                   | Start                             |
+| `live`      | newest reading is at most 3 minutes old                        | View readings                     |
+| `expected`  | set up a moment ago, first reading not there yet (up to 3 min) | View readings                     |
+| `silent`    | has readings, none lately: off, out of Wi-Fi, or reset         | error text and Start              |
+| `unknown`   | the backend could not be asked                                 | the reason and Start              |
+| `checking`  | no answer yet since the screen came into view                  | a waiting button, Start after 3 s |
+
+The app stores nothing between launches, so whether a board is set up is read from the backend every time. A board reset with its button cannot tell the app; it just stops uploading, and the app reports it once the newest reading is older than `LIVE_WINDOW_MS`. "Done" on the sending screen calls `expectBoard()` and opens the dashboard, which waits for the first reading (asking every 5 seconds). The dashboard never navigates away by itself: for a `silent` board it keeps the old readings and shows the error above them.
 
 Three layers, each with one job:
 
 - **Routes** (`src/app/*.tsx`) are thin. They read the store, call a service, and render one screen. Only route files live in `src/app/`.
 - **Screens** (`src/screens/`) and **components** (`src/components/`) are presentational. They get everything through props and never import the store or a service.
 - **BLE service** (`src/bluetooth/bleService.ts`) is the only module that imports `react-native-ble-plx`. It holds module-level state (one radio, one connection) and writes results to the store.
-- **Cloud service** (`src/cloud/`) is the only code that talks to Supabase, with plain `fetch` and no client library. `cloudService.ts` loads readings while the dashboard is in front and the app is open (once a minute, on "Refresh now" or pull to refresh, and again when the app returns from the background) and writes them to the store. Every start, stop and load bumps a session counter, as in the BLE service, so a late answer is dropped. `readingsApi.ts` never throws: each failure is a `CloudErrorCode`, and a failed load keeps the readings of the last good one. The dashboard shows one board, the one with the newest row. The first load fetches that board's last 24 hours in pages of 500, because Supabase caps the rows of one answer; later loads fetch only rows with a higher `id` than the newest one held. `history.ts` (chart lines, scales, min/avg/max), `comfort.ts` (comfort ranges and bar scales), `parseReadings.ts` and `src/components/chartPath.ts` have no React Native imports, so they can be run with Node. Temperature and humidity are two charts, each with its own scale and its values at the side (`roundScale` picks round numbers). Do not put both in one chart: they have different units, and one chart would need two scales.
+- **Cloud service** (`src/cloud/`) is the only code that talks to Supabase, with plain `fetch` and no client library. `cloudService.ts` loads readings while the start screen or the dashboard is in front and the app is open (once a minute, on "Refresh now" or pull to refresh, and again when the app returns from the background) and writes them to the store; both routes do this through the `useBoardWatch()` hook. `watchReadings()` returns its own stop function, and a stop from an older watcher does nothing, so the order in which two screens swap does not matter. It clears `checkedAt`, because old readings say nothing until the backend has answered again. Ages of readings are measured against the backend's clock (the `Date` header of its answers, kept as `clockOffsetMs`), so a phone with a wrong clock does not make a board look silent. Every start, stop and load bumps a session counter, as in the BLE service, so a late answer is dropped. `readingsApi.ts` never throws: each failure is a `CloudErrorCode`, and a failed load keeps the readings of the last good one. The dashboard shows one board, the one with the newest row. The first load fetches that board's last 24 hours in pages of 500, because Supabase caps the rows of one answer; later loads fetch only rows with a higher `id` than the newest one held. `presence.ts` (board state), `history.ts` (chart lines, scales, min/avg/max), `comfort.ts` (comfort ranges and bar scales), `parseReadings.ts` and `src/components/chartPath.ts` have no React Native imports, so they can be run with Node. Temperature and humidity are two charts, each with its own scale and its values at the side (`roundScale` picks round numbers). Do not put both in one chart: they have different units, and one chart would need two scales.
 
 The app's Supabase address and publishable key come from `.env.local` (git-ignored; copy `.env.example`) as `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY`. Expo only fills these in where `process.env.EXPO_PUBLIC_...` is written out in full, which is done in `src/cloud/config.ts` and nowhere else. They are the same two values as in the firmware's `cloud_config.h`.
 

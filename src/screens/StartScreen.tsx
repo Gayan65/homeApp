@@ -8,17 +8,29 @@ import { useTranslation } from '../i18n';
 import { spacing } from '../theme/spacing';
 
 /**
- * StartScreen
+ * StartScreen: the first screen. It offers one thing at a time.
+ *
+ * - 'start': no board is sending readings, so the way forward is to set one up.
+ * - 'readings': a board is sending, so the way forward is the dashboard.
+ * - 'checking': not known yet which of the two it is. The button waits.
  */
 
+export type StartScreenMode = 'checking' | 'start' | 'readings';
+
 export type StartScreenProps = {
+  mode: StartScreenMode;
+  /**
+   * Something the user has to know before starting, such as that the board
+   * has stopped sending readings. Shown above the button.
+   */
+  problem?: string;
   onStart: () => void;
   /** Opens the readings stored in the backend. */
   onOpenDashboard: () => void;
   testID?: string;
 };
 
-export function StartScreen({ onStart, onOpenDashboard, testID }: StartScreenProps) {
+export function StartScreen({ mode, problem, onStart, onOpenDashboard, testID }: StartScreenProps) {
   const { t } = useTranslation();
 
   return (
@@ -26,11 +38,21 @@ export function StartScreen({ onStart, onOpenDashboard, testID }: StartScreenPro
       testID={testID}
       footer={
         <>
-          <Button label={t('start.action')} onPress={onStart} />
-          <Button label={t('start.dashboard')} variant="secondary" onPress={onOpenDashboard} />
-          <Text variant="caption" color="textMuted" align="center">
-            {t('start.hint')}
-          </Text>
+          {problem && (
+            <Text variant="body" color="danger" align="center" accessibilityLiveRegion="polite">
+              {problem}
+            </Text>
+          )}
+          {mode === 'readings' ? (
+            <Button label={t('start.dashboard')} onPress={onOpenDashboard} />
+          ) : (
+            <Button label={t('start.action')} onPress={onStart} loading={mode === 'checking'} />
+          )}
+          {mode === 'start' && (
+            <Text variant="caption" color="textMuted" align="center">
+              {t('start.hint')}
+            </Text>
+          )}
         </>
       }
     >

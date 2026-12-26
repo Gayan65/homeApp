@@ -7,6 +7,9 @@ export const en = {
   'start.subtitle': 'Connect your ESP32 and see live temperature and humidity from anywhere.',
   'start.action': 'Start',
   'start.dashboard': 'View readings',
+  'start.silent':
+    'Your ESP32 has stopped sending readings. Check that it has power and is in reach of its Wi-Fi. If it was reset, press Start to connect it again.',
+  'start.unknown': 'Could not check for readings. {{reason}}',
   'start.hint': 'Make sure your ESP32 is powered on and Bluetooth is turned on.',
   'scan.title': 'Find your device',
   'scan.subtitle': 'Looking for nearby ESP32 devices over Bluetooth.',
@@ -99,11 +102,13 @@ export const en = {
   'dashboard.age.oneDay': '1 day ago',
   'dashboard.age.days': '{{count}} days ago',
   'dashboard.loading': 'Loading readings...',
-  'dashboard.empty.title': 'No readings yet',
-  'dashboard.empty.body':
-    'Set up your ESP32 so it joins Wi-Fi. Its first reading arrives within a minute.',
+  'dashboard.waiting': 'Waiting for the first reading from your ESP32...',
+  'dashboard.silent':
+    'Your ESP32 has stopped sending readings. Check that it has power and is in reach of its Wi-Fi. If it was reset, go back and connect it again.',
+  'dashboard.noReadings':
+    'No readings have arrived from your ESP32. Check that its Wi-Fi network has internet access, then go back and connect it again.',
   'dashboard.refresh': 'Refresh now',
-  'dashboard.failedTitle': 'Could not load readings',
+  'dashboard.failedTitle': 'No readings to show',
   'dashboard.notRefreshed': 'Not updated. {{reason}}',
   'dashboard.error.not_configured':
     'The app does not know where the readings are stored. Add the Supabase address and key to .env.local.',
