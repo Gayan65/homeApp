@@ -110,6 +110,11 @@ export function refreshReadings(): void {
   void load(true);
 }
 
+/** Loads now if a screen is watching, for when the phone gets its internet back. */
+export function reloadIfWatching(): void {
+  if (watching) void load(false);
+}
+
 /**
  * Call when a board has just been set up over Bluetooth. Until its first
  * reading reaches the backend, which takes a few seconds, the board counts as

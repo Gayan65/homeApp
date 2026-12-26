@@ -66,6 +66,8 @@ Three layers, each with one job:
 
 The app's Supabase address and publishable key come from `.env.local` (git-ignored; copy `.env.example`) as `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY`. Expo only fills these in where `process.env.EXPO_PUBLIC_...` is written out in full, which is done in `src/cloud/config.ts` and nowhere else. They are the same two values as in the firmware's `cloud_config.h`.
 
+**No internet.** `useNetworkWatch()` (root layout, `src/network/`) keeps `offline` in the store from `expo-network`; Wi-Fi and mobile data both count. The warning is shown by `ScreenLayout`, which gets it from `NoticeContext`, so screens and routes do not pass it on. A loss counts only after 2.5 s, because a switch of networks reports a short gap. `boardState()` takes `offline` and answers `unknown` instead of `silent` or `none`, and coming back online reloads at once. Offline never blocks a request or the Bluetooth setup, which needs no internet.
+
 State is one Zustand store (`src/store/deviceStore.ts`). It is not persisted and never holds the Wi-Fi password; the password lives in the Wi-Fi route's component state and is passed straight to `startWifiSetup`.
 
 Errors are codes, not messages. `BleErrorCode`, `SetupFailure` and `CloudErrorCode` in the store are mapped to text with `t('scan.error.<code>')`, `t('sending.error.<failure>')` and `t('dashboard.error.<code>')`. Adding a code without adding its key to `src/i18n/en.ts` fails the typecheck. All user-facing text goes through `useTranslation()`; colors, spacing and type come from `src/theme/`.

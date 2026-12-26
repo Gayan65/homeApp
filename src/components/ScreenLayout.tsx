@@ -1,16 +1,19 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useContext, type ReactElement, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '../theme/colors';
 import { spacing } from '../theme/spacing';
 import { BackButton } from './BackButton';
+import { NoticeContext } from './NoticeContext';
+import { StatusPill } from './StatusPill';
 import { Text } from './Text';
 
 /**
  * ScreenLayout: the shared frame for every app screen.
  *
  * Structure (top to bottom):
+ *   0. The app's warning, when there is one (NoticeContext)
  *   1. Back button (optional, 40px tap target)
  *   2. Header: title and optional subtitle
  *   3. Content: the screen body, optionally scrollable
@@ -41,6 +44,7 @@ export function ScreenLayout({
   children,
   testID,
 }: ScreenLayoutProps) {
+  const notice = useContext(NoticeContext);
   const hasHeader = Boolean(title || subtitle);
 
   const body = scrollable ? (
@@ -60,6 +64,12 @@ export function ScreenLayout({
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']} testID={testID}>
       <View style={styles.page}>
+        {notice && (
+          <View style={styles.notice} accessibilityLiveRegion="assertive">
+            <StatusPill appearance="soft" tone="danger" label={notice} />
+          </View>
+        )}
+
         {onBack && <BackButton onPress={onBack} style={styles.backButton} />}
 
         {hasHeader && (
@@ -93,6 +103,10 @@ const styles = StyleSheet.create({
   page: {
     flex: 1,
     paddingHorizontal: spacing.xl,
+  },
+  notice: {
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
   },
   backButton: {
     // Layout placement only; the button itself has no margins.

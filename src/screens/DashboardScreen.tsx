@@ -53,9 +53,12 @@ export type DashboardHistory = {
 export type DashboardBoard = {
   /** Shown under the title: the board's Bluetooth address. */
   id: string;
-  /** False when the board has sent nothing for a few minutes. */
-  online: boolean;
-  /** Translated, such as "3 hours ago". Shown while the board is offline. */
+  /**
+   * False when the board has sent nothing for a few minutes. Not set when the
+   * phone is offline and cannot tell.
+   */
+  online?: boolean;
+  /** Translated, such as "3 hours ago". Shown unless the board is online. */
   lastReadingAge: string;
   temperature: DashboardValue;
   humidity: DashboardValue;
@@ -161,7 +164,7 @@ export function DashboardScreen({
               </Text>
             )}
           </View>
-          {board && (
+          {board && board.online !== undefined && (
             <StatusPill
               appearance="soft"
               tone={board.online ? 'success' : 'danger'}
@@ -193,7 +196,7 @@ export function DashboardScreen({
         {status === 'ready' && board && (
           <>
             {problem && <StatusPill tone="danger" label={problem} />}
-            {!board.online && (
+            {board.online !== true && (
               <StatusPill
                 tone="muted"
                 label={t('dashboard.lastReading', { age: board.lastReadingAge })}

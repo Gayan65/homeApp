@@ -70,7 +70,7 @@ function toScreenBoard(
   latest: CloudReading,
   history: History,
   now: number,
-  online: boolean,
+  online: boolean | undefined,
   t: Translate,
 ): DashboardBoard {
   return {
@@ -109,10 +109,11 @@ export default function DashboardRoute() {
   const { t } = useTranslation();
 
   const cloud = useDeviceStore((s) => s.cloud);
+  const offline = useDeviceStore((s) => s.offline);
   const clock = useBoardWatch();
   // An answer that just arrived is newer than the last tick of the clock.
   const phoneNow = Math.max(clock, cloud.checkedAt ?? 0);
-  const state = boardState(cloud, phoneNow);
+  const state = boardState(cloud, phoneNow, offline);
 
   // The charts cover the 24 hours before the last load, so they only move when
   // new readings arrive and not with every tick of the clock.
@@ -122,16 +123,28 @@ export default function DashboardRoute() {
   // Old readings are shown once the backend has answered, with what is wrong
   // above them. Before that, and while a new board's first reading is on its
   // way, the screen waits.
-  const waiting = state === 'checking' || state === 'expected';
+  // Without internet it cannot arrive, so then there is nothing to wait for.
+  const waiting = state === 'checking' || (state === 'expected' && !offline);
   const board =
     cloud.latest && !waiting
-      ? toScreenBoard(cloud.latest, history, backendTime(cloud, phoneNow), state === 'live', t)
+      ? toScreenBoard(
+          cloud.latest,
+          history,
+          backendTime(cloud, phoneNow),
+          // Without internet the app cannot tell whether the board is still sending.
+          offline ? undefined : state === 'live',
+          t,
+        )
       : undefined;
 
   const loadError = cloud.error ? t(`dashboard.error.${cloud.error}`) : undefined;
   const status: DashboardStatus = board ? 'ready' : waiting ? 'loading' : 'failed';
-  const problem =
-    state === 'silent'
+  // Over old readings the warning at the top of the screen says enough.
+  const problem = offline
+    ? board
+      ? undefined
+      : t('dashboard.error.offline')
+    : state === 'silent'
       ? t('dashboard.silent')
       : state === 'none'
         ? t('dashboard.noReadings')

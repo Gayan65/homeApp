@@ -35,7 +35,7 @@ export type BoardState =
   | 'live'
   /** Has sent readings before, but none lately: off, out of Wi-Fi, or reset. */
   | 'silent'
-  /** The backend could not be asked, so the app cannot tell. `cloud.error` says why. */
+  /** The backend cannot be asked, so the app cannot tell: the phone is offline, or `cloud.error` says why. */
   | 'unknown';
 
 /**
@@ -46,10 +46,12 @@ export function backendTime(cloud: CloudReadings, phoneNow: number): number {
   return phoneNow + cloud.clockOffsetMs;
 }
 
-export function boardState(cloud: CloudReadings, phoneNow: number): BoardState {
+export function boardState(cloud: CloudReadings, phoneNow: number, offline = false): BoardState {
   const { latest } = cloud;
   if (latest && backendTime(cloud, phoneNow) - latest.recordedAt <= LIVE_WINDOW_MS) return 'live';
   if (cloud.expectBoardUntil !== null && phoneNow < cloud.expectBoardUntil) return 'expected';
+  // Without internet a board that seems silent may well be sending.
+  if (offline) return 'unknown';
   // Old readings say nothing until the backend has been asked again.
   if (cloud.checkedAt === null) return 'checking';
   if (cloud.error) return 'unknown';
