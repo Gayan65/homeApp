@@ -37,9 +37,10 @@ export default function StartRoute() {
   const { t } = useTranslation();
 
   const cloud = useDeviceStore((s) => s.cloud);
+  const offline = useDeviceStore((s) => s.offline);
   const clock = useBoardWatch();
   // An answer that just arrived is newer than the last tick of the clock.
-  const state = boardState(cloud, Math.max(clock, cloud.checkedAt ?? 0));
+  const state = boardState(cloud, Math.max(clock, cloud.checkedAt ?? 0), offline);
 
   const checking = state === 'checking';
   const [outOfPatience, setOutOfPatience] = useState(false);
@@ -52,7 +53,8 @@ export default function StartRoute() {
   const problem =
     state === 'silent'
       ? t('start.silent')
-      : state === 'unknown' && cloud.error
+      : // Offline is already said at the top of the screen.
+        state === 'unknown' && !offline && cloud.error
         ? t('start.unknown', { reason: t(`dashboard.error.${cloud.error}`) })
         : undefined;
 

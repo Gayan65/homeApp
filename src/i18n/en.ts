@@ -3,6 +3,7 @@
  */
 export const en = {
   'app.welcome': 'Welcome to HomeApp',
+  'network.offline': 'No internet. Turn on Wi-Fi or mobile data.',
   'start.title': 'Climate Monitor',
   'start.subtitle': 'Connect your ESP32 and see live temperature and humidity from anywhere.',
   'start.action': 'Start',

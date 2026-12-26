@@ -128,6 +128,7 @@ type DeviceState = {
   error: BleErrorCode | null;
   setup: WifiSetup;
   cloud: CloudReadings;
+  offline: boolean;
 };
 
 type DeviceActions = {
@@ -143,6 +144,7 @@ type DeviceActions = {
   setSetup: (setup: WifiSetup) => void;
   /** Changes the given fields of the dashboard's readings and keeps the rest. */
   setCloud: (change: Partial<CloudReadings>) => void;
+  setOffline: (offline: boolean) => void;
   /** Returns the store to its initial state. */
   reset: () => void;
 };
@@ -172,6 +174,7 @@ const initialState: DeviceState = {
   error: null,
   setup: IDLE_SETUP,
   cloud: INITIAL_CLOUD,
+  offline: false,
 };
 
 export const useDeviceStore = create<DeviceStore>()((set) => ({
@@ -202,6 +205,8 @@ export const useDeviceStore = create<DeviceStore>()((set) => ({
   setSetup: (setup) => set({ setup }),
 
   setCloud: (change) => set((state) => ({ cloud: { ...state.cloud, ...change } })),
+
+  setOffline: (offline) => set({ offline }),
 
   reset: () => set({ ...initialState, devices: [] }),
 }));
