@@ -67,6 +67,7 @@ function toScreenHistory(series: Series, format: (value: number) => string): Das
 }
 
 function toScreenBoard(
+  name: string,
   latest: CloudReading,
   history: History,
   now: number,
@@ -74,7 +75,7 @@ function toScreenBoard(
   t: Translate,
 ): DashboardBoard {
   return {
-    id: latest.deviceId,
+    name,
     online,
     lastReadingAge: ageText(ageOf(latest, now), t),
     temperature: {
@@ -109,6 +110,7 @@ export default function DashboardRoute() {
   const { t } = useTranslation();
 
   const cloud = useDeviceStore((s) => s.cloud);
+  const savedBoard = useDeviceStore((s) => s.board);
   const offline = useDeviceStore((s) => s.offline);
   const clock = useBoardWatch();
   // An answer that just arrived is newer than the last tick of the clock.
@@ -128,6 +130,7 @@ export default function DashboardRoute() {
   const board =
     cloud.latest && !waiting
       ? toScreenBoard(
+          savedBoard?.name ?? '',
           cloud.latest,
           history,
           backendTime(cloud, phoneNow),

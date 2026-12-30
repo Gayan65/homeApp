@@ -1,4 +1,4 @@
-import { decodeBase64Ascii } from './readings';
+import { decodeBase64Ascii } from './codec';
 
 /**
  * Wi-Fi status messages from the firmware's status characteristic.
@@ -8,7 +8,7 @@ import { decodeBase64Ascii } from './readings';
 export type BoardWifiState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'failed';
 
 export type BoardWifiFailure =
-  'wrong_password' | 'network_not_found' | 'timeout' | 'invalid_credentials';
+  'wrong_password' | 'network_not_found' | 'timeout' | 'invalid_credentials' | 'pairing_closed';
 
 export type BoardWifiStatus = {
   state: BoardWifiState;
@@ -28,6 +28,7 @@ const FAILURES: readonly BoardWifiFailure[] = [
   'network_not_found',
   'timeout',
   'invalid_credentials',
+  'pairing_closed',
 ];
 
 /** Parses a status notification. Returns null for anything unexpected. */

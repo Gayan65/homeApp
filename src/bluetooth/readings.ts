@@ -1,30 +1,6 @@
 import type { Reading } from '../store/deviceStore';
+import { decodeBase64Ascii } from './codec';
 import { HUMIDITY_RANGE_PCT, TEMPERATURE_RANGE_C } from './constants';
-
-const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-/**
- * Decodes base64 to text. The firmware sends ASCII JSON, so bytes map straight
- * to characters. Returns null on invalid input instead of throwing.
- */
-export function decodeBase64Ascii(input: string): string | null {
-  const clean = input.replace(/=+$/, '');
-  let buffer = 0;
-  let bits = 0;
-  let out = '';
-
-  for (const char of clean) {
-    const value = BASE64_ALPHABET.indexOf(char);
-    if (value < 0) return null;
-    buffer = ((buffer << 6) | value) & 0xffffff;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      out += String.fromCharCode((buffer >> bits) & 0xff);
-    }
-  }
-  return out;
-}
 
 /**
  * Parses a notification value into a Reading. Returns null for anything

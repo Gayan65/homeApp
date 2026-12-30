@@ -1,6 +1,7 @@
 import { useDeviceStore } from '../store/deviceStore';
 import { EXPECT_BOARD_MS, boardState } from './presence';
 import { loadDashboardData } from './readingsApi';
+import { loadBoard } from './savedBoard';
 
 /**
  * Keeps the readings in the store up to date while the start screen or the
@@ -8,7 +9,7 @@ import { loadDashboardData } from './readingsApi';
  * writes results to the store.
  *
  * One load runs at a time. Every watch, stop and load bumps `session`; a load
- * checks it after its only `await` and drops its result when something newer
+ * checks it after every `await` and drops its result when something newer
  * has started since. That is what makes it safe to leave a screen, come back,
  * or refresh while a request is still on its way.
  */
@@ -43,13 +44,28 @@ async function load(byUser: boolean): Promise<void> {
   const request = new AbortController();
   activeRequest = request;
 
+  useDeviceStore.getState().setCloud({ loading: true, refreshing: byUser });
+  await loadBoard();
+  if (mine !== session) return;
+
   const store = useDeviceStore.getState();
-  store.setCloud({ loading: true, refreshing: byUser });
+  if (!store.board) {
+    // Never set up on this phone: there is nothing to ask for.
+    log('no board is set up on this phone');
+    store.setCloud({ error: null, loading: false, refreshing: false, checkedAt: Date.now() });
+    return;
+  }
+
   // What the last good load returned, so only newer rows are asked for.
   const { latest, readings, loadedAt, clockOffsetMs } = store.cloud;
   const known = loadedAt === null ? null : { latest, readings };
 
-  const result = await loadDashboardData(known, Date.now() + clockOffsetMs, request);
+  const result = await loadDashboardData(
+    store.board.id,
+    known,
+    Date.now() + clockOffsetMs,
+    request,
+  );
   if (mine !== session) return;
   activeRequest = null;
 

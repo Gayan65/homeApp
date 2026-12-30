@@ -1,3 +1,4 @@
+import { getRandomBytes } from 'expo-crypto';
 import { Platform } from 'react-native';
 import {
   BleErrorCode as PlxErrorCode,
@@ -12,6 +13,7 @@ import {
   type Subscription,
 } from 'react-native-ble-plx';
 
+import { saveBoard } from '../cloud/savedBoard';
 import {
   IDLE_SETUP,
   useDeviceStore,
@@ -21,7 +23,7 @@ import {
   type SetupPhase,
   type WifiSetup,
 } from '../store/deviceStore';
-import { textToBase64, utf8Bytes } from './codec';
+import { bytesToBase64, utf8Bytes } from './codec';
 import {
   ADVERT_GAP_LOG_MS,
   ANDROID_SCAN_START_LIMIT,
@@ -29,6 +31,8 @@ import {
   AUTO_CONNECT_TIMEOUT_MS,
   BLE_MTU,
   BLUETOOTH_READY_TIMEOUT_MS,
+  BOARD_ID_READ_ATTEMPTS,
+  BOARD_ID_RETRY_MS,
   CONNECT_RETRY_DELAYS_MS,
   DEVICE_NAME_PREFIX,
   DEVICE_STALE_CHECK_MS,
@@ -42,6 +46,7 @@ import {
   MAX_PASSWORD_LENGTH,
   MAX_SSID_BYTES,
   MIN_PASSWORD_LENGTH,
+  PAIRING_CHARACTERISTIC_UUID,
   PRE_CONNECT_SCAN_MS,
   READINGS_CHARACTERISTIC_UUID,
   SCAN_SETTLE_MS,
@@ -52,6 +57,7 @@ import {
   WIFI_JOIN_TIMEOUT_MS,
   WIFI_STATUS_CHARACTERISTIC_UUID,
 } from './constants';
+import { parsePairingInfo, sealMessage, type PairingInfo, type SealedMessage } from './pairing';
 import { requestBluetoothPermissions } from './permissions';
 import { parseReading } from './readings';
 import { parseWifiStatus, type BoardWifiStatus } from './wifiStatus';
@@ -535,9 +541,12 @@ const REQUIRED_CHARACTERISTICS = [
   READINGS_CHARACTERISTIC_UUID,
   WIFI_CONFIG_CHARACTERISTIC_UUID,
   WIFI_STATUS_CHARACTERISTIC_UUID,
+  PAIRING_CHARACTERISTIC_UUID,
 ];
 
 class FirmwareOutdatedError extends Error {}
+/** The board does not accept a setup until its button is pressed. */
+class PairingClosedError extends Error {}
 
 /** Names the step a connection attempt failed at, for the dev log. */
 class ConnectStepError extends Error {
@@ -659,6 +668,15 @@ async function hasRequiredCharacteristics(device: BleDevice): Promise<boolean> {
     if ((error as Partial<BleError>).errorCode === PlxErrorCode.ServiceNotFound) return false;
     throw new ConnectStepError('characteristics', error);
   }
+}
+
+/** Null when the board sent something unexpected. Rejects when the link fails. */
+async function readPairingInfo(device: BleDevice): Promise<PairingInfo | null> {
+  const { value } = await device.readCharacteristicForService(
+    SERVICE_UUID,
+    PAIRING_CHARACTERISTIC_UUID,
+  );
+  return parsePairingInfo(value);
 }
 
 /**
@@ -806,6 +824,12 @@ async function establish(
         await cleanUp();
         return 'cancelled';
       }
+      const pairing = await step('pairing', () => readPairingInfo(device));
+      if (pairing && !pairing.open) throw new PairingClosedError();
+      if (!isCurrent()) {
+        await cleanUp();
+        return 'cancelled';
+      }
       if (await attach(device)) {
         needsAutoConnect.delete(deviceId);
         log(`connected on attempt ${attempt} after ${Date.now() - startedAt} ms`);
@@ -816,6 +840,7 @@ async function establish(
       const elapsed = Date.now() - startedAt;
       if (!(await cleanUp())) return 'cancelled';
       if (error instanceof FirmwareOutdatedError) return 'firmware_outdated';
+      if (error instanceof PairingClosedError) return 'pairing_closed';
 
       const failedStep = error instanceof ConnectStepError ? error.step : 'connect';
       const cause = error instanceof ConnectStepError ? error.cause : error;
@@ -844,21 +869,24 @@ async function establish(
   if (IS_ANDROID && (heard || linkFailed)) {
     log('direct connects failed; trying a background connect');
     const startedAt = Date.now();
-    let outdated = false;
+    let refusal: BleErrorCode | null = null;
     try {
       const device = await connectOnce(ble, deviceId, true);
+      const pairing = await step('pairing', () => readPairingInfo(device));
+      if (pairing && !pairing.open) throw new PairingClosedError();
       if (isCurrent() && (await attach(device))) {
         needsAutoConnect.add(deviceId);
         log(`connected in the background after ${Date.now() - startedAt} ms`);
         return 'connected';
       }
     } catch (error) {
-      outdated = error instanceof FirmwareOutdatedError;
+      if (error instanceof FirmwareOutdatedError) refusal = 'firmware_outdated';
+      if (error instanceof PairingClosedError) refusal = 'pairing_closed';
       const cause = error instanceof ConnectStepError ? error.cause : error;
       log(`background connect failed after ${Date.now() - startedAt} ms: ${describeError(cause)}`);
     }
     if (!(await cleanUp())) return 'cancelled';
-    if (outdated) return 'firmware_outdated';
+    if (refusal) return refusal;
   }
 
   return heard || linkFailed ? 'connect_failed' : 'device_not_found';
@@ -948,8 +976,8 @@ function handleReading(reading: Reading): void {
 
   // The first reading after the board joined Wi-Fi completes the setup.
   if (store().setup.phase === 'receiving' && reading.receivedAt >= wifiConnectedAt) {
-    clearSetupTimer();
-    updateSetup({ phase: 'done' });
+    firstReadingReceived = true;
+    finishSetupWhenReady();
   }
 }
 
@@ -962,6 +990,11 @@ function handleReading(reading: Reading): void {
 let setupSession = 0;
 let setupTimer: ReturnType<typeof setTimeout> | null = null;
 let wifiConnectedAt = 0;
+/** The message of the running setup. It decrypts the board's answer. */
+let sentMessage: SealedMessage | null = null;
+/** A setup is done when both are true: a reading arrived, and the board's ID is stored. */
+let firstReadingReceived = false;
+let boardSaved = false;
 
 const isSetupInProgress = (phase: SetupPhase) =>
   phase === 'sending' || phase === 'joining' || phase === 'receiving';
@@ -1009,6 +1042,9 @@ export function validateWifiCredentials(ssid: string, password: string): boolean
 export async function startWifiSetup(ssid: string, password: string): Promise<void> {
   const session = ++setupSession;
   clearSetupTimer();
+  sentMessage = null;
+  firstReadingReceived = false;
+  boardSaved = false;
   store().setSetup({ phase: 'sending', failedAt: null, failure: null, ssid });
 
   if (!validateWifiCredentials(ssid, password)) {
@@ -1023,10 +1059,20 @@ export async function startWifiSetup(ssid: string, password: string): Promise<vo
   }
 
   try {
+    const pairing = await readPairingInfo(device);
+    if (session !== setupSession) return;
+    if (!pairing?.open) return failSetup(pairing ? 'pairing_closed' : 'write_failed');
+
+    const message = sealMessage(
+      pairing.boardKey,
+      JSON.stringify({ ssid, password }),
+      getRandomBytes(32),
+    );
+    sentMessage = message;
     await device.writeCharacteristicWithResponseForService(
       SERVICE_UUID,
       WIFI_CONFIG_CHARACTERISTIC_UUID,
-      textToBase64(JSON.stringify({ ssid, password })),
+      bytesToBase64(message.bytes),
     );
   } catch {
     if (session === setupSession) failSetup('write_failed');
@@ -1046,6 +1092,44 @@ export function cancelWifiSetup(): void {
   store().setSetup(IDLE_SETUP);
 }
 
+function finishSetupWhenReady(): void {
+  if (store().setup.phase !== 'receiving' || !firstReadingReceived || !boardSaved) return;
+  clearSetupTimer();
+  updateSetup({ phase: 'done' });
+}
+
+/**
+ * Gets the board's secret ID and stores it on the phone. Without it the app
+ * could not show the readings, so the setup fails when this does.
+ */
+async function fetchBoardId(): Promise<void> {
+  const session = setupSession;
+  const device = active?.device;
+  const message = sentMessage;
+  const isCurrent = () => session === setupSession && store().setup.phase === 'receiving';
+
+  for (let attempt = 1; device && message && attempt <= BOARD_ID_READ_ATTEMPTS; attempt++) {
+    const pairing = await readPairingInfo(device).catch(() => null);
+    if (!isCurrent()) return;
+    const id = pairing?.open && pairing.sealedId ? message.openId(pairing.sealedId) : null;
+    if (id) {
+      const name = store().devices.find((d) => d.id === device.id)?.name ?? device.name ?? 'ESP32';
+      const saved = await saveBoard({ id, name }).then(
+        () => true,
+        () => false,
+      );
+      if (!isCurrent()) return;
+      if (!saved) break;
+      boardSaved = true;
+      return finishSetupWhenReady();
+    }
+    log(`could not read the board's ID, attempt ${attempt}`);
+    await delay(BOARD_ID_RETRY_MS);
+    if (!isCurrent()) return;
+  }
+  failSetup('no_board_id');
+}
+
 function handleWifiStatus(status: BoardWifiStatus): void {
   const { phase } = store().setup;
   // Status only matters while sending or joining; later changes are ignored here.
@@ -1060,6 +1144,7 @@ function handleWifiStatus(status: BoardWifiStatus): void {
       wifiConnectedAt = Date.now();
       updateSetup({ phase: 'receiving' });
       armSetupTimer(FIRST_READING_TIMEOUT_MS, 'no_reading');
+      void fetchBoardId();
       break;
     case 'failed':
       failSetup(status.reason ?? 'timeout');
