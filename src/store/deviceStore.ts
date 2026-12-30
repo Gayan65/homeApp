@@ -4,8 +4,9 @@ import { create } from 'zustand';
  * Device store: the state shared between the Bluetooth scan, Wi-Fi setup,
  * sending and dashboard screens.
  *
- * Deliberately not persisted, and never holds Wi-Fi passwords. A fresh launch
- * starts disconnected.
+ * Not persisted, and never holds Wi-Fi passwords. A fresh launch starts
+ * disconnected. Only `board` is also stored on the phone, by
+ * src/cloud/savedBoard.ts.
  */
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
@@ -38,7 +39,9 @@ export type BleErrorCode =
   | 'connect_failed'
   /** The board is not advertising: off, out of range, or linked to another phone. */
   | 'device_not_found'
-  | 'firmware_outdated';
+  | 'firmware_outdated'
+  /** The board is set up already, and its button was not pressed to allow it again. */
+  | 'pairing_closed';
 
 /**
  * Wi-Fi setup, as shown on the sending screen:
@@ -54,6 +57,9 @@ export type SetupFailure =
   | 'invalid_credentials'
   | 'timeout'
   | 'no_reading'
+  | 'pairing_closed'
+  /** The board joined Wi-Fi, but the app could not get or store its ID. */
+  | 'no_board_id'
   | 'disconnected';
 
 export type WifiSetup = {
@@ -81,11 +87,19 @@ export type CloudErrorCode =
   | 'server_error'
   | 'bad_response';
 
+/** The board this phone was set up with. */
+export type SavedBoard = {
+  /** Secret: whoever knows it can read the board's readings. */
+  id: string;
+  /** The name it advertises, such as "ESP32-Climate-DF7D". For showing. */
+  name: string;
+};
+
 /** One row that a board uploaded. */
 export type CloudReading = {
   /** The row's number in the database. Newer rows have higher numbers. */
   id: number;
-  /** The board's Bluetooth address, as the firmware sends it. */
+  /** The board's secret ID, as the firmware sends it. Not for showing or logging. */
   deviceId: string;
   temperatureC: number;
   humidity: number;
@@ -94,7 +108,7 @@ export type CloudReading = {
 };
 
 export type CloudReadings = {
-  /** The newest reading of all boards, however old, or null when there is none. Its board is the one shown. */
+  /** The saved board's newest reading, however old, or null when there is none. */
   latest: CloudReading | null;
   /** That board's readings of the last 24 hours, newest first. */
   readings: CloudReading[];
@@ -128,6 +142,8 @@ type DeviceState = {
   error: BleErrorCode | null;
   setup: WifiSetup;
   cloud: CloudReadings;
+  /** Null until one is set up, and until the phone's storage has been read. */
+  board: SavedBoard | null;
   offline: boolean;
 };
 
@@ -144,6 +160,8 @@ type DeviceActions = {
   setSetup: (setup: WifiSetup) => void;
   /** Changes the given fields of the dashboard's readings and keeps the rest. */
   setCloud: (change: Partial<CloudReadings>) => void;
+  /** Another board than before also clears the readings. */
+  setBoard: (board: SavedBoard) => void;
   setOffline: (offline: boolean) => void;
   /** Returns the store to its initial state. */
   reset: () => void;
@@ -174,6 +192,7 @@ const initialState: DeviceState = {
   error: null,
   setup: IDLE_SETUP,
   cloud: INITIAL_CLOUD,
+  board: null,
   offline: false,
 };
 
@@ -205,6 +224,12 @@ export const useDeviceStore = create<DeviceStore>()((set) => ({
   setSetup: (setup) => set({ setup }),
 
   setCloud: (change) => set((state) => ({ cloud: { ...state.cloud, ...change } })),
+
+  setBoard: (board) =>
+    set((state) => ({
+      board,
+      cloud: state.board?.id === board.id ? state.cloud : INITIAL_CLOUD,
+    })),
 
   setOffline: (offline) => set({ offline }),
 

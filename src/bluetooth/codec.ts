@@ -44,6 +44,25 @@ export function bytesToBase64(bytes: number[]): string {
   return out;
 }
 
-export function textToBase64(text: string): string {
-  return bytesToBase64(utf8Bytes(text));
+/**
+ * Decodes base64 to text. The firmware sends ASCII JSON, so bytes map straight
+ * to characters. Returns null on invalid input instead of throwing.
+ */
+export function decodeBase64Ascii(input: string): string | null {
+  const clean = input.replace(/=+$/, '');
+  let buffer = 0;
+  let bits = 0;
+  let out = '';
+
+  for (const char of clean) {
+    const value = ALPHABET.indexOf(char);
+    if (value < 0) return null;
+    buffer = ((buffer << 6) | value) & 0xffffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out += String.fromCharCode((buffer >> bits) & 0xff);
+    }
+  }
+  return out;
 }

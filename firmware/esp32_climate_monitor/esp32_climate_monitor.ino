@@ -1,7 +1,7 @@
 /*
  * ESP32 Climate Monitor: BLE sensor node for the homeApp mobile app.
  *
- * - Advertises as "ESP32-Climate-01" and sends a DHT22 reading every 5 s as a
+ * - Advertises as "ESP32-Climate-" and the end of its Bluetooth address and sends a DHT22 reading every 5 s as a
  *   notification: {"t":24.6,"h":48.0}.
  * - Receives Wi-Fi credentials from the app over BLE, joins the network, and
  *   reports progress on a status characteristic.
@@ -22,9 +22,14 @@
  * Wiring (DHT22): VCC -> 3V3, GND -> GND, DATA -> pin 4, with a 10k pull-up
  * between DATA and 3V3 (many DHT22 breakout boards already include one).
  *
- * Reset button (pin 5): hold it for 2 seconds to start over. The board
- * forgets the saved Wi-Fi network, closes the link to the phone and restarts,
- * ready for the app again. Both LEDs flash when the reset is taken.
+ * Button (pin 5):
+ *   Short press:     a phone may set the board up for the next 2 minutes (the
+ *                    blue LED blinks fast). A board without a saved network
+ *                    can always be set up.
+ *   Hold 2 seconds:  both LEDs come on; let go, and the board forgets the
+ *                    saved Wi-Fi network and restarts. It keeps its ID.
+ *   Hold 10 seconds: the board also makes a new ID, for when it gets a new
+ *                    owner. Its old readings can then no longer be reached.
  * Wiring: a push button between pin 5 and GND, no resistor. On a four-pin
  * button use two legs that are diagonally opposite.
  *
@@ -32,7 +37,8 @@
  * "ArduinoJson" (v7).
  *
  * The UUIDs and the status values must match src/bluetooth/constants.ts and
- * src/bluetooth/wifiStatus.ts in the app.
+ * src/bluetooth/wifiStatus.ts in the app, and pairing_crypto.h must match
+ * src/bluetooth/pairing.ts.
  */
 
 #include <ArduinoJson.h>
@@ -45,6 +51,8 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+
+#include "pairing_crypto.h"
 
 // The address and key of the Supabase project. cloud_config.h is each
 // developer's own file and is not in git. Without it, or with the values left
@@ -64,11 +72,13 @@
 
 // ---- Configuration -------------------------------------------------------
 
-static const char *DEVICE_NAME = "ESP32-Climate-01";
+// The last four digits of the board's Bluetooth address follow, to tell boards apart.
+static const char *DEVICE_NAME_PREFIX = "ESP32-Climate-";
 static const char *SERVICE_UUID = "b3f0a000-7c3e-4e5a-9d2b-1c6f8a4e0001";
 static const char *READINGS_UUID = "b3f0a001-7c3e-4e5a-9d2b-1c6f8a4e0001";
 static const char *WIFI_CONFIG_UUID = "b3f0a002-7c3e-4e5a-9d2b-1c6f8a4e0001";
 static const char *WIFI_STATUS_UUID = "b3f0a003-7c3e-4e5a-9d2b-1c6f8a4e0001";
+static const char *PAIRING_UUID = "b3f0a004-7c3e-4e5a-9d2b-1c6f8a4e0001";
 
 static const uint8_t DHT_PIN = 4;
 static const uint8_t DHT_TYPE = DHT22;
@@ -77,12 +87,20 @@ static const unsigned long READ_INTERVAL_MS = 5000;
 static const uint8_t BLUE_LED_PIN = 2;
 static const uint8_t GREEN_LED_PIN = 3;
 static const unsigned long LED_BLINK_MS = 500;
+// While a phone may set the board up after a press of the button.
+static const unsigned long LED_PAIRING_BLINK_MS = 150;
 
 // Push button between this pin and GND. The pin's own pull-up is used, so it
 // reads LOW while the button is pressed.
 static const uint8_t RESET_BUTTON_PIN = 5;
 // The button has to be held this long, so a bump does not wipe the network.
 static const unsigned long RESET_HOLD_MS = 2000;
+// Held this long, the board also gets a new ID.
+static const unsigned long FULL_RESET_HOLD_MS = 10000;
+// The contacts of a button bounce for a few milliseconds.
+static const unsigned long BUTTON_DEBOUNCE_MS = 30;
+// After a short press a phone may set the board up for this long.
+static const unsigned long PAIRING_WINDOW_MS = 120000;
 // A button that still reads pressed this long after the start is wired wrong.
 static const unsigned long RESET_WIRING_WARN_MS = 10000;
 
@@ -110,7 +128,8 @@ static const unsigned long ADVERTISE_AFTER_DISCONNECT_MS = 300;
 // which a phone can neither see nor reach the board.
 static const unsigned long ADVERTISE_CHECK_MS = 15000;
 
-// Larger MTU so the credentials fit in one write (32-byte SSID + 63-byte password + JSON).
+// Larger MTU so the credentials fit in one write (32-byte SSID + 63-byte
+// password + JSON + encryption).
 static const uint16_t BLE_MTU_BYTES = 185;
 
 // SSID up to 32 bytes, WPA2 password 8-63 bytes (or empty for an open network).
@@ -118,6 +137,7 @@ static const size_t CRED_SSID_MAX_BYTES = 32;
 static const size_t CRED_PASSWORD_MAX_LEN = 63;
 static const size_t CRED_PASSWORD_MIN_LEN = 8;
 static const size_t CRED_PAYLOAD_MAX_BYTES = 200;
+static const size_t CRED_MESSAGE_MAX_BYTES = CRED_PAYLOAD_MAX_BYTES + PAIRING_OVERHEAD_BYTES;
 
 // The table that readings go to (see backend/supabase/schema.sql).
 static const char *CLOUD_TABLE = "readings";
@@ -135,6 +155,10 @@ static const uint32_t CLOUD_TASK_STACK_BYTES = 10240;
 static const char *RADIO_NAMESPACE = "radio";
 static const char *RADIO_TRIM_KEY = "trim_khz";
 
+// Where this board keeps its own ID.
+static const char *BOARD_NAMESPACE = "board";
+static const char *BOARD_ID_KEY = "id";
+
 // ---- State ---------------------------------------------------------------
 
 enum class WifiState { Idle, Connecting, Connected, Reconnecting, Failed };
@@ -145,6 +169,7 @@ Preferences preferences;
 BLEServer *bleServer = nullptr;
 BLECharacteristic *readingsCharacteristic = nullptr;
 BLECharacteristic *wifiStatusCharacteristic = nullptr;
+BLECharacteristic *pairingCharacteristic = nullptr;
 
 volatile bool deviceConnected = false;
 // Counted on the BLE task and logged from loop(), so even a link that drops
@@ -169,12 +194,17 @@ unsigned long lastLedToggleAt = 0;
 // time, and must not wipe the board on every start.
 bool resetButtonArmed = false;
 bool resetButtonDown = false;
+bool resetButtonRaw = false;
+unsigned long resetButtonChangedAt = 0;
+// Held for RESET_HOLD_MS: both LEDs are on, to say that letting go resets.
+bool resetButtonHeld = false;
 unsigned long resetButtonDownAt = 0;
 bool resetWiringWarned = false;
 
 WifiState wifiState = WifiState::Idle;
 unsigned long wifiStartedAt = 0;
 bool saveOnConnect = false;
+bool hasSavedNetwork = false;
 // While reconnecting: true during the pause with Wi-Fi off, false while searching.
 bool wifiResting = false;
 unsigned long wifiPhaseStartedAt = 0;
@@ -191,8 +221,27 @@ struct CloudReading {
 // Hands readings from loop() to the upload task. It has one slot: a newer
 // reading replaces one that is still waiting. Stays null when uploading is off.
 QueueHandle_t cloudQueue = nullptr;
-// This board's Bluetooth address, sent with every row to tell boards apart.
-char cloudDeviceId[18] = {0};
+// This board's secret ID, as bytes and as text. It is sent with every row, and
+// the database shows a board's rows only to someone who knows it. Random, made
+// on the first start. Do not print it: serial logs get shared.
+uint8_t boardId[BOARD_ID_BYTES] = {0};
+char boardIdText[BOARD_ID_BYTES * 2 + 1] = {0};
+
+// Setting the board up needs a press of the button, so nobody nearby can
+// change its network or ask for its ID.
+bool pairingTimed = false;
+unsigned long pairingOpenedAt = 0;
+// Read on the BLE task when a link opens.
+volatile bool pairingWindowOpen = false;
+// The open link began while pairing was allowed, or the button was pressed
+// during it. It may finish the setup, however long the user takes to type.
+volatile bool linkMayPair = false;
+PairingKeyPair pairingKeys;
+bool pairingKeysUsed = false;
+uint32_t pairingClosedLinks = 0;
+uint8_t sealedId[SEALED_ID_BYTES] = {0};
+bool sealedIdReady = false;
+char pairingValue[192] = {0};
 unsigned long lastUploadAt = 0;
 // Upload the next reading without waiting for the interval: set at the start
 // and whenever Wi-Fi connects.
@@ -201,7 +250,7 @@ bool uploadNextReading = true;
 // Credentials written by the app. The BLE task copies the raw bytes here and
 // loop() parses them, so no heavy work happens on the BLE task.
 portMUX_TYPE configMux = portMUX_INITIALIZER_UNLOCKED;
-char pendingConfig[CRED_PAYLOAD_MAX_BYTES + 1] = {0};
+uint8_t pendingConfig[CRED_MESSAGE_MAX_BYTES] = {0};
 volatile size_t pendingConfigLength = 0;
 volatile bool configPending = false;
 volatile bool configRejected = false;
@@ -291,12 +340,14 @@ void applyRadioCorrection() {
 // Callbacks run on the BLE task: only set flags here, and act on them in loop().
 class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *server, esp_ble_gatts_cb_param_t *param) override {
+    linkMayPair = pairingWindowOpen;
     deviceConnected = true;
     bleConnectCount++;
   }
 
   void onDisconnect(BLEServer *server, esp_ble_gatts_cb_param_t *param) override {
     deviceConnected = false;
+    linkMayPair = false;
     bleDisconnectReason = param->disconnect.reason;
     bleDisconnectCount++;
   }
@@ -305,18 +356,91 @@ class ServerCallbacks : public BLEServerCallbacks {
 class WifiConfigCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *characteristic) override {
     size_t length = characteristic->getLength();
-    if (length == 0 || length > CRED_PAYLOAD_MAX_BYTES) {
+    if (length == 0 || length > CRED_MESSAGE_MAX_BYTES) {
       configRejected = true;
       return;
     }
     portENTER_CRITICAL(&configMux);
     memcpy(pendingConfig, characteristic->getData(), length);
-    pendingConfig[length] = '\0';
     pendingConfigLength = length;
     configPending = true;
     portEXIT_CRITICAL(&configMux);
   }
 };
+
+// ---- Board ID and pairing ------------------------------------------------
+
+void toHex(const uint8_t *bytes, size_t length, char *out) {
+  for (size_t i = 0; i < length; i++) snprintf(out + i * 2, 3, "%02x", bytes[i]);
+}
+
+int pairingRandom(void *unused, unsigned char *out, size_t length) {
+  esp_fill_random(out, length);
+  return 0;
+}
+
+// Loads this board's ID, or makes one on the first start. Call after
+// BLEDevice::init(): the chip's random numbers need a radio that is on.
+void loadBoardId() {
+  preferences.begin(BOARD_NAMESPACE, false);
+  if (preferences.getBytes(BOARD_ID_KEY, boardId, sizeof(boardId)) != sizeof(boardId)) {
+    esp_fill_random(boardId, sizeof(boardId));
+    bool saved = preferences.putBytes(BOARD_ID_KEY, boardId, sizeof(boardId)) == sizeof(boardId);
+    Serial.println(saved ? "New board ID made" : "New board ID could not be saved: it changes at the next start");
+  }
+  preferences.end();
+  toHex(boardId, sizeof(boardId), boardIdText);
+}
+
+bool pairingAllowed() { return pairingWindowOpen || linkMayPair; }
+
+// What the app reads before it sends the credentials, and again afterwards for
+// the ID: {"open":true,"key":"<public key>","id":"<encrypted ID>"}, or
+// {"open":false} when the button has to be pressed first.
+void publishPairing() {
+  char value[sizeof(pairingValue)] = "{\"open\":false}";
+  if (pairingAllowed() && pairingKeys.ready) {
+    char key[PAIRING_KEY_BYTES * 2 + 1];
+    toHex(pairingKeys.publicKey, PAIRING_KEY_BYTES, key);
+    if (sealedIdReady) {
+      char id[SEALED_ID_BYTES * 2 + 1];
+      toHex(sealedId, SEALED_ID_BYTES, id);
+      snprintf(value, sizeof(value), "{\"open\":true,\"key\":\"%s\",\"id\":\"%s\"}", key, id);
+    } else {
+      snprintf(value, sizeof(value), "{\"open\":true,\"key\":\"%s\"}", key);
+    }
+  }
+  if (strcmp(value, pairingValue) == 0) return;
+  strlcpy(pairingValue, value, sizeof(pairingValue));
+  pairingCharacteristic->setValue((uint8_t *)pairingValue, strlen(pairingValue));
+}
+
+void openPairingWindow(unsigned long now) {
+  pairingTimed = true;
+  pairingOpenedAt = now;
+  Serial.println("Button pressed: a phone may set the board up for 2 minutes");
+}
+
+void updatePairing(unsigned long now) {
+  if (pairingTimed && now - pairingOpenedAt >= PAIRING_WINDOW_MS) {
+    pairingTimed = false;
+    Serial.println("Setup closed: press the button to allow it again");
+  }
+  pairingWindowOpen = pairingTimed || !hasSavedNetwork;
+  if (pairingWindowOpen && deviceConnected) linkMayPair = true;
+
+  // Keys that were used are replaced once their link has closed.
+  uint32_t closedLinks = bleDisconnectCount;
+  if (closedLinks != pairingClosedLinks) {
+    pairingClosedLinks = closedLinks;
+    if (pairingKeysUsed) {
+      pairingKeysUsed = false;
+      sealedIdReady = false;
+      pairingNewKeyPair(pairingKeys, pairingRandom);
+    }
+  }
+  publishPairing();
+}
 
 // ---- Wi-Fi ---------------------------------------------------------------
 
@@ -402,6 +526,9 @@ void saveCredentials() {
   preferences.putString("password", candidatePassword);
   preferences.end();
   Serial.println("Wi-Fi credentials saved");
+  hasSavedNetwork = true;
+  // Set up: close the setup for others. The link that did it may stay.
+  pairingTimed = false;
 }
 
 // Rejoins the saved network after a reboot, if there is one.
@@ -418,7 +545,7 @@ void startSavedWifi() {
   startWifi(ssid.c_str(), password.c_str(), false);
 }
 
-// Parses credentials the app wrote: {"ssid":"...","password":"..."}.
+// Decrypts and parses credentials the app wrote: {"ssid":"...","password":"..."}.
 void handleWifiConfig() {
   if (configRejected) {
     configRejected = false;
@@ -426,11 +553,28 @@ void handleWifiConfig() {
   }
   if (!configPending) return;
 
-  char payload[CRED_PAYLOAD_MAX_BYTES + 1];
+  uint8_t message[CRED_MESSAGE_MAX_BYTES];
   portENTER_CRITICAL(&configMux);
-  memcpy(payload, pendingConfig, pendingConfigLength + 1);
+  size_t messageLength = pendingConfigLength;
+  memcpy(message, pendingConfig, messageLength);
   configPending = false;
   portEXIT_CRITICAL(&configMux);
+
+  if (!pairingAllowed()) {
+    publishWifiStatus("failed", "pairing_closed");
+    return;
+  }
+
+  char payload[CRED_PAYLOAD_MAX_BYTES + 1];
+  uint8_t idKey[PAIRING_KEY_BYTES];
+  pairingKeysUsed = true;
+  if (!pairingOpenMessage(pairingKeys, pairingRandom, message, messageLength, payload, sizeof(payload), idKey)) {
+    publishWifiStatus("failed", "invalid_credentials");
+    return;
+  }
+  // The answer for the app is ready before the first status goes out.
+  sealedIdReady = pairingSealId(idKey, boardId, sealedId);
+  publishPairing();
 
   JsonDocument doc;
   if (deserializeJson(doc, payload) != DeserializationError::Ok) {
@@ -537,9 +681,9 @@ void uploadReading(const CloudReading &reading) {
   url += "/rest/v1/";
   url += CLOUD_TABLE;
 
-  char payload[112];
+  char payload[128];
   int length = snprintf(payload, sizeof(payload), "{\"device_id\":\"%s\",\"temperature\":%.1f,\"humidity\":%.1f}",
-                        cloudDeviceId, reading.temperature, reading.humidity);
+                        boardIdText, reading.temperature, reading.humidity);
   if (length <= 0 || length >= (int)sizeof(payload)) return;
 
   WiFiClientSecure client;
@@ -562,11 +706,14 @@ void uploadReading(const CloudReading &reading) {
 
   int code = http.POST((uint8_t *)payload, length);
   if (code >= 200 && code < 300) {
-    Serial.printf("Cloud upload stored: %s\n", payload);
+    Serial.printf("Cloud upload stored: %.1f C, %.1f %%\n", reading.temperature, reading.humidity);
   } else if (code > 0) {
     // The server answered with an error, and its text says why: a wrong key,
     // a table that does not exist, or a missing permission.
-    Serial.printf("Cloud upload refused, HTTP %d: %s\n", code, http.getString().substring(0, 200).c_str());
+    // That text can repeat the row, so take the ID out of it.
+    String answer = http.getString();
+    answer.replace(boardIdText, "(board ID)");
+    Serial.printf("Cloud upload refused, HTTP %d: %s\n", code, answer.substring(0, 200).c_str());
   } else {
     Serial.printf("Cloud upload failed: %s\n", HTTPClient::errorToString(code).c_str());
   }
@@ -581,7 +728,7 @@ void cloudTask(void *unused) {
   }
 }
 
-// Call after BLEDevice::init(): the board's address is known from then on.
+// Call after loadBoardId().
 void startCloudUpload() {
   if (!CLOUD_CONFIG_FOUND) {
     // The Arduino IDE only builds the files in the folder of the sketch it has
@@ -594,13 +741,9 @@ void startCloudUpload() {
     return;
   }
 
-  String address = BLEDevice::getAddress().toString().c_str();
-  address.toUpperCase();
-  strlcpy(cloudDeviceId, address.c_str(), sizeof(cloudDeviceId));
-
   cloudQueue = xQueueCreate(1, sizeof(CloudReading));
   if (cloudQueue && xTaskCreate(cloudTask, "cloud", CLOUD_TASK_STACK_BYTES, nullptr, 1, nullptr) == pdPASS) {
-    Serial.printf("Cloud upload is on: one reading a minute as device %s\n", cloudDeviceId);
+    Serial.println("Cloud upload is on: one reading a minute");
     return;
   }
   if (cloudQueue) vQueueDelete(cloudQueue);
@@ -622,12 +765,19 @@ void queueCloudUpload(unsigned long now, float temperature, float humidity) {
 // ---- LEDs ----------------------------------------------------------------
 
 // Green on while Wi-Fi is up (blue off then). Otherwise blue shows the app
-// link: on when connected, blinking while waiting. Non-blocking.
+// link: on when connected, blinking while waiting. After a press of the button
+// blue blinks fast, also with Wi-Fi up. Non-blocking.
 void updateStatusLeds(unsigned long now) {
+  if (resetButtonHeld) {
+    digitalWrite(BLUE_LED_PIN, HIGH);
+    digitalWrite(GREEN_LED_PIN, HIGH);
+    return;
+  }
+
   bool wifiUp = wifiState == WifiState::Connected;
   digitalWrite(GREEN_LED_PIN, wifiUp ? HIGH : LOW);
 
-  if (wifiUp) {
+  if (wifiUp && !pairingTimed) {
     blueLedOn = false;
     digitalWrite(BLUE_LED_PIN, LOW);
     return;
@@ -639,20 +789,28 @@ void updateStatusLeds(unsigned long now) {
     return;
   }
 
-  if (now - lastLedToggleAt >= LED_BLINK_MS) {
+  if (now - lastLedToggleAt >= (pairingTimed ? LED_PAIRING_BLINK_MS : LED_BLINK_MS)) {
     lastLedToggleAt = now;
     blueLedOn = !blueLedOn;
     digitalWrite(BLUE_LED_PIN, blueLedOn ? HIGH : LOW);
   }
 }
 
-// ---- Reset button --------------------------------------------------------
+// ---- Button --------------------------------------------------------------
 
 // Forgets the saved Wi-Fi network, closes the link to the phone and restarts
-// the board, so setup can start again from the app. Only the network is
-// forgotten: the radio correction belongs to the board and stays.
-void startOver() {
-  Serial.println("Reset button held: forgetting the Wi-Fi network and restarting");
+// the board, so setup can start again from the app. With `newId` the board also
+// forgets its ID and makes a new one at the next start. The radio correction
+// belongs to the hardware and always stays.
+void startOver(bool newId) {
+  Serial.println(newId ? "Button held for 10 seconds: forgetting the Wi-Fi network and the board ID, and restarting"
+                       : "Button held: forgetting the Wi-Fi network and restarting");
+
+  if (newId) {
+    preferences.begin(BOARD_NAMESPACE, false);
+    preferences.clear();
+    preferences.end();
+  }
 
   preferences.begin("wifi", false);
   preferences.clear();
@@ -681,9 +839,16 @@ void startOver() {
   ESP.restart();
 }
 
-// Starts over once the reset button has been held for RESET_HOLD_MS.
+// Short press: allow setup. Let go after RESET_HOLD_MS: start over. Still held
+// at FULL_RESET_HOLD_MS: start over with a new ID.
 void checkResetButton(unsigned long now) {
-  bool pressed = digitalRead(RESET_BUTTON_PIN) == LOW;
+  bool raw = digitalRead(RESET_BUTTON_PIN) == LOW;
+  if (raw != resetButtonRaw) {
+    resetButtonRaw = raw;
+    resetButtonChangedAt = now;
+  }
+  if (now - resetButtonChangedAt < BUTTON_DEBOUNCE_MS) return;
+  bool pressed = raw;
 
   if (!resetButtonArmed) {
     if (!pressed) {
@@ -696,16 +861,21 @@ void checkResetButton(unsigned long now) {
     return;
   }
 
-  if (!pressed) {
-    resetButtonDown = false;
-    return;
-  }
-  if (!resetButtonDown) {
+  if (pressed && !resetButtonDown) {
     resetButtonDown = true;
     resetButtonDownAt = now;
-    return;
+  } else if (pressed) {
+    unsigned long held = now - resetButtonDownAt;
+    resetButtonHeld = held >= RESET_HOLD_MS;
+    if (held >= FULL_RESET_HOLD_MS) startOver(true);
+  } else if (resetButtonDown) {
+    resetButtonDown = false;
+    if (resetButtonHeld) {
+      startOver(false);
+    } else {
+      openPairingWindow(now);
+    }
   }
-  if (now - resetButtonDownAt >= RESET_HOLD_MS) startOver();
 }
 
 // ---- Setup ---------------------------------------------------------------
@@ -729,7 +899,13 @@ void setup() {
 
   WiFi.onEvent(onWifiDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
-  BLEDevice::init(DEVICE_NAME);
+  // The name needs the address, which is fixed in the chip.
+  uint8_t address[6] = {0};
+  esp_read_mac(address, ESP_MAC_BT);
+  char deviceName[24];
+  snprintf(deviceName, sizeof(deviceName), "%s%02X%02X", DEVICE_NAME_PREFIX, address[4], address[5]);
+
+  BLEDevice::init(deviceName);
   applyRadioCorrection();
   BLEDevice::setMTU(BLE_MTU_BYTES);
   // Full transmit power (+9 dBm) for advertising and connections, so phones
@@ -737,10 +913,14 @@ void setup() {
   BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_DEFAULT);
   BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);
 
+  loadBoardId();
+  if (!pairingNewKeyPair(pairingKeys, pairingRandom)) Serial.println("Setup is off: no encryption key could be made");
+
   bleServer = BLEDevice::createServer();
   bleServer->setCallbacks(new ServerCallbacks());
 
-  BLEService *service = bleServer->createService(SERVICE_UUID);
+  // 20 handles: each characteristic takes 2, or 3 when it can notify.
+  BLEService *service = bleServer->createService(BLEUUID(SERVICE_UUID), 20);
 
   readingsCharacteristic = service->createCharacteristic(
       READINGS_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
@@ -753,6 +933,12 @@ void setup() {
   wifiStatusCharacteristic = service->createCharacteristic(
       WIFI_STATUS_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
   wifiStatusCharacteristic->addDescriptor(new BLE2902());
+
+  pairingCharacteristic = service->createCharacteristic(PAIRING_UUID, BLECharacteristic::PROPERTY_READ);
+  preferences.begin("wifi", true);
+  hasSavedNetwork = preferences.getString("ssid", "").length() > 0;
+  preferences.end();
+  updatePairing(millis());
 
   service->start();
 
@@ -769,7 +955,7 @@ void setup() {
   nextAdvertiseAt = millis() + ADVERTISE_CHECK_MS;
 
   // The app should connect to this address. Compare it with the one in the app log.
-  Serial.printf("Advertising as %s at %s. Waiting for the app.\n", DEVICE_NAME,
+  Serial.printf("Advertising as %s at %s. Waiting for the app.\n", deviceName,
                 BLEDevice::getAddress().toString().c_str());
 
   startCloudUpload();
@@ -862,6 +1048,7 @@ void loop() {
   handleWifiConfig();
   unsigned long now = millis();
   checkResetButton(now);
+  updatePairing(now);
   handleConnectionChanges(now);
   updateWifi(now);
   updateStatusLeds(now);

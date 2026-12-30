@@ -11,11 +11,14 @@ export const SERVICE_UUID = 'b3f0a000-7c3e-4e5a-9d2b-1c6f8a4e0001';
 /** Notifies a JSON string {"t":24.6,"h":48.0} every few seconds. */
 export const READINGS_CHARACTERISTIC_UUID = 'b3f0a001-7c3e-4e5a-9d2b-1c6f8a4e0001';
 
-/** The app writes {"ssid":"...","password":"..."} here to give the board a network. */
+/** The app writes {"ssid":"...","password":"..."} here, encrypted (see pairing.ts). */
 export const WIFI_CONFIG_CHARACTERISTIC_UUID = 'b3f0a002-7c3e-4e5a-9d2b-1c6f8a4e0001';
 
 /** The board notifies {"state":"connecting"} and so on while it joins the network. */
 export const WIFI_STATUS_CHARACTERISTIC_UUID = 'b3f0a003-7c3e-4e5a-9d2b-1c6f8a4e0001';
+
+/** Read by the app: whether setup is allowed, the board's one-time key, and later its ID. */
+export const PAIRING_CHARACTERISTIC_UUID = 'b3f0a004-7c3e-4e5a-9d2b-1c6f8a4e0001';
 
 /** Requested on Android so the credentials fit in one write. iOS negotiates on its own. */
 export const BLE_MTU = 185;
@@ -28,6 +31,10 @@ export const MAX_PASSWORD_LENGTH = 63;
 /** App-side safety nets in case a status notification is lost. */
 export const WIFI_JOIN_TIMEOUT_MS = 35_000;
 export const FIRST_READING_TIMEOUT_MS = 20_000;
+
+/** Reading the board's ID after it joined Wi-Fi, when the radio is busiest. */
+export const BOARD_ID_READ_ATTEMPTS = 4;
+export const BOARD_ID_RETRY_MS = 700;
 
 /** Advertised name prefix; a fallback match when the service UUID is not in a packet. */
 export const DEVICE_NAME_PREFIX = 'ESP32-Climate';

@@ -1,7 +1,7 @@
 # ESP32 Climate Monitor firmware
 
-BLE sensor node for the homeApp mobile app. Advertises as `ESP32-Climate-01`
-and sends temperature and humidity readings every 5 seconds.
+BLE sensor node for the homeApp mobile app. Advertises as `ESP32-Climate-` and
+the last four digits of its Bluetooth address (such as `ESP32-Climate-DF7D`), and sends temperature and humidity readings every 5 seconds.
 
 ## Hardware
 
@@ -10,7 +10,7 @@ and sends temperature and humidity readings every 5 seconds.
 - 10k pull-up resistor between DATA and 3V3 (many breakout boards include one)
 - Blue LED on pin 2, through a 220-330 ohm resistor to GND
 - Green LED on pin 3, through a 220-330 ohm resistor to GND
-- Push button between pin 5 and GND, no resistor (the reset button)
+- Push button between pin 5 and GND, no resistor (see "The button")
 
 ## LEDs
 
@@ -19,6 +19,8 @@ and sends temperature and humidity readings every 5 seconds.
 | Waiting for the app          | Blinking     | Off           |
 | App connected over Bluetooth | On           | Off           |
 | Joined Wi-Fi                 | Off          | On            |
+| Setup allowed by the button  | Blinks fast  | Unchanged     |
+| Button held for 2 seconds    | On           | On            |
 
 **Pin numbers:** on an Arduino Nano ESP32 with the default "By Arduino pin"
 setting (Tools menu), 2, 3, 4 and 5 in the sketch mean the D2, D3, D4 and D5
@@ -29,8 +31,9 @@ RX pin, so use another pin for the green LED there.
 
 ## Wi-Fi setup over Bluetooth
 
-The app writes `{"ssid":"...","password":"..."}` to the Wi-Fi config
-characteristic. The board joins the network, reports progress on the status
+The app writes `{"ssid":"...","password":"..."}`, encrypted, to the Wi-Fi config
+characteristic. A board that already has a network accepts this only after a
+short press of its button. The board joins the network, reports progress on the status
 characteristic, and saves the network once it connects. After a reboot it
 rejoins the saved network on its own. Sending new details replaces the saved
 network.
@@ -54,7 +57,9 @@ Set it up once:
 2. Open the project's SQL Editor, paste the contents of
    [`backend/supabase/schema.sql`](../../backend/supabase/schema.sql) and run
    it. This creates the `readings` table and lets the publishable key add rows,
-   and nothing else.
+   and read those of a board whose ID is known. For a project created before
+   boards had an ID, run
+   [`add_board_secret.sql`](../../backend/supabase/add_board_secret.sql) instead.
 3. Copy `cloud_config.example.h` to `cloud_config.h` in this folder. Fill in
    the project URL (like `https://abcdefghijklmnop.supabase.co`) and the
    publishable key (Settings > API Keys, it starts with `sb_publishable_`).
@@ -78,20 +83,35 @@ The serial monitor shows each upload:
   Wi-Fi network has internet access.
 
 A failed upload is not repeated; the next reading goes a minute later. Each
-row carries the board's Bluetooth address as `device_id`, and the database
+row carries the board's secret ID as `device_id`, and the database
 sets the time. To send more or less often, change `UPLOAD_INTERVAL_MS`: the
 free plan holds 500 MB, which one row a minute does not fill for years.
 
-## Starting over: the reset button
+## The button
 
-Hold the button for 2 seconds. Both LEDs flash, then the board forgets the
-saved Wi-Fi network, closes the link to the phone and restarts. The blue LED
-blinks again and the app can set the board up from the beginning. The radio
-correction stored by `radio_check` is kept.
+| Press           | What happens                                                                 | Board ID |
+| --------------- | ---------------------------------------------------------------------------- | -------- |
+| Short press     | A phone may set the board up for 2 minutes. The blue LED blinks fast.        | Kept     |
+| Hold 2 seconds  | Both LEDs come on. Let go: the board forgets the Wi-Fi network and restarts. | Kept     |
+| Hold 10 seconds | As above, by itself, and the board also makes a new ID. For a new owner.     | **New**  |
+
+A board without a saved network can always be set up, without a press. The
+radio correction stored by `radio_check` is never touched.
 
 The board cannot tell the app that it was reset: it only stops storing
 readings. About 3 minutes after the last one, the app says that the board has
 stopped sending and offers Start again.
+
+## The board's ID
+
+On its first start each board makes a random secret ID and keeps it through
+restarts and uploads ("Erase All Flash" removes it). It sends the ID with every
+reading, and the database shows a board's readings only to someone who knows
+it. The app gets the ID during setup and remembers it. The sketch never prints
+it, so a serial log is safe to share.
+
+The Wi-Fi password and the ID are encrypted between phone and board
+(`pairing_crypto.h`).
 
 Wiring: one leg of the button to pin 5 (D5), the other to GND. A four-pin
 button has two pairs of legs that are joined inside. Use two legs that are

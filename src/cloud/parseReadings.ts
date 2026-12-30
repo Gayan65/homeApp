@@ -5,7 +5,7 @@ import type { CloudReading } from '../store/deviceStore';
  * trusted: a row with a missing or wrong field is skipped.
  *
  * A row looks like
- *   {"id":812,"device_id":"E0:72:A1:CE:DF:7D","temperature":23.2,"humidity":41.6,
+ *   {"id":812,"device_id":"<the board's ID>","temperature":23.2,"humidity":41.6,
  *    "created_at":"2026-12-22T10:05:12.123456+00:00"}
  * and the names must match backend/supabase/schema.sql.
  */

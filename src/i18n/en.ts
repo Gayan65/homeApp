@@ -34,6 +34,8 @@ export const en = {
     'Your ESP32 is not answering. Check that it is powered on and that no other phone is connected to it.',
   'scan.error.firmware_outdated':
     'This ESP32 has old firmware. Upload the latest sketch and try again.',
+  'scan.error.pairing_closed':
+    'This ESP32 is already set up. Press its button once, briefly, then tap Connect again within 2 minutes.',
   'wifi.title': 'Wi-Fi setup',
   'wifi.subtitle': 'Your ESP32 will use this network to send temperature and humidity readings.',
   'wifi.connected': 'Bluetooth connected: {{name}}',
@@ -70,6 +72,10 @@ export const en = {
   'sending.error.timeout': 'Joining {{ssid}} took too long. Try again.',
   'sending.error.no_reading':
     'Your ESP32 joined Wi-Fi but sent no reading. Check the sensor wiring.',
+  'sending.error.pairing_closed':
+    'Your ESP32 is not accepting a setup. Press its button once, briefly, then try again.',
+  'sending.error.no_board_id':
+    'Your ESP32 joined Wi-Fi, but the app could not save it on this phone. Try again.',
   'sending.error.disconnected': 'Bluetooth disconnected. Move closer and try again.',
   'dashboard.title': 'Climate sensor',
   'dashboard.online': 'Online',
@@ -117,9 +123,9 @@ export const en = {
   'dashboard.error.timeout': 'The server took too long to answer.',
   'dashboard.error.bad_key': 'The server did not accept the key in .env.local.',
   'dashboard.error.read_not_allowed':
-    'The database does not let the app read the readings yet. Run backend/supabase/add_app_read_access.sql in Supabase.',
+    'The database does not let the app read the readings. Run backend/supabase/add_board_secret.sql in Supabase.',
   'dashboard.error.table_missing':
-    'The readings table does not exist. Run backend/supabase/schema.sql in Supabase.',
+    'The database is not ready for this app. Run backend/supabase/add_board_secret.sql in Supabase, or schema.sql for a new project.',
   'dashboard.error.server_error':
     'The server answered with an error. If the Supabase project is paused, restore it.',
   'dashboard.error.bad_response': 'The server sent an answer the app could not read.',

@@ -51,8 +51,8 @@ export type DashboardHistory = {
 };
 
 export type DashboardBoard = {
-  /** Shown under the title: the board's Bluetooth address. */
-  id: string;
+  /** Shown under the title. */
+  name: string;
   /**
    * False when the board has sent nothing for a few minutes. Not set when the
    * phone is offline and cannot tell.
@@ -160,7 +160,7 @@ export function DashboardScreen({
             </Text>
             {board && (
               <Text variant="label" color="textMuted" numberOfLines={1}>
-                {board.id}
+                {board.name}
               </Text>
             )}
           </View>

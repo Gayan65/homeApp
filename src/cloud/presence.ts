@@ -2,8 +2,8 @@ import type { CloudReadings } from '../store/deviceStore';
 
 /**
  * Whether a board is set up and sending, which decides what the start screen
- * offers and what the dashboard says. The app keeps nothing between launches,
- * so the answer comes from the backend: a board that stores a reading every
+ * offers and what the dashboard says. The phone only remembers which board is
+ * its own, so the answer comes from the backend: a board that stores a reading every
  * minute is connected, and one that has stopped is not.
  *
  * A board that was reset with its button looks the same from here as one that
@@ -27,7 +27,7 @@ export const EXPECT_BOARD_MS = 3 * 60 * 1000;
 export type BoardState =
   /** Nothing is known yet: the first answer of the backend is on its way. */
   | 'checking'
-  /** The backend holds no reading of any board. */
+  /** No board is set up on this phone, or the backend holds no reading of it. */
   | 'none'
   /** Set up a moment ago in this app; its first reading has not arrived yet. */
   | 'expected'

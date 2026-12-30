@@ -36,7 +36,8 @@
           "bluetoothAlwaysPermission": "Allow homeApp to connect to your ESP32 climate sensor.",
           "neverForLocation": true
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "scheme": "homeapp"
   }
