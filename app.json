@@ -39,6 +39,7 @@
         }
       ],
       "expo-secure-store",
+      "./plugins/withNavigationBarColor",
       [
         "expo-splash-screen",
         {
